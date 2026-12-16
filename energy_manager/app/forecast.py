@@ -251,6 +251,13 @@ class Forecaster:
         if not cands:
             # nothing has a track record yet: use the array's own forecast
             return {"direct": 1.0, "derived": 0.0}
+        if len(cands) == 2:
+            # A clear winner (typical miss at least 25% smaller) is used on its own;
+            # when they're close, blend them, which usually beats either alone.
+            rmse = {n: (1 / cands[n] - 0.25) ** 0.5 for n in cands}
+            a, b = sorted(rmse, key=rmse.get)
+            if rmse[a] <= 0.75 * rmse[b]:
+                return {a: 1.0, b: 0.0}
         total = sum(cands.values())
         return {n: round(cands.get(n, 0) / total, 3) for n in ("direct", "derived")}
 

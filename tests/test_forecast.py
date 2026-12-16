@@ -81,3 +81,14 @@ async def test_shed_forecast_derived_from_house_solcast(tmp_path):
     assert total["shed"] == pytest.approx(expected_shed, rel=0.05)
     raw = fc.day_total_kwh(tomorrow, corrected=False)
     assert raw["shed"] < total["shed"]  # the raw Forecast.Solar was too low
+
+
+def test_clear_winner_is_used_alone_close_ones_blend():
+    def report(direct_rmse, derived_rmse, days=5):
+        sc = lambda r: {"raw": {"days": days, "rmse_kwh": r}, "corrected": None, "uses_correction": False}
+        return {"direct": sc(direct_rmse), "derived": sc(derived_rmse)}
+    assert Forecaster._weights(report(3.0, 1.3)) == {"derived": 1.0, "direct": 0.0}
+    assert Forecaster._weights(report(1.0, 2.0)) == {"direct": 1.0, "derived": 0.0}
+    w = Forecaster._weights(report(1.2, 1.3))
+    assert 0.4 < w["direct"] < 0.6 and abs(w["direct"] + w["derived"] - 1) < 0.01
+    assert Forecaster._weights(report(1.0, 1.3, days=2)) == {"direct": 1.0, "derived": 0.0}
