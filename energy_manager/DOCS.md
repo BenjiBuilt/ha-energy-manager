@@ -36,7 +36,7 @@ The element has no power meter yet. When the relay turns on and the grid barely 
 - **Now**: power flow, managed loads with their reasons and mode controls, car, solar forecast.
 - **Today**: today's KPIs, power curve, grid, energy by hour, solar by array against forecast, when the loads ran, where the energy went and what it cost. Use the arrows to look at earlier days.
 - **History**: day, week, month and year, compared with the previous period.
-- **Plan**: the next 48 hours of corrected solar forecast against typical home use and price, and when each load is expected to run and what it should cost.
+- **Plan**: today or tomorrow in plain terms: whether there's enough sun, when the hot water, pool and car should run and whether any of it needs the grid, plus the best times to use power.
 - **Shadow report** and **Decision log**.
 - **Settings**: devices, rules, car, solar arrays and forecasts, monitored devices, energy plans and (later) the battery.
 

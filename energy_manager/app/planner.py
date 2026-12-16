@@ -1,4 +1,4 @@
-"""48-hour planner: expected spare solar per hour, and when each load should run.
+"""Planner for today and tomorrow: expected solar per hour, and when each load should run.
 
 The planner doesn't switch anything. It tells the person (and later the
 engine) whether each load's daily minimum will be met from solar, and what a
@@ -74,13 +74,21 @@ class Planner:
             self.baseline_updated = end
 
     def build(self) -> dict[str, Any]:
+        """Plan today and tomorrow, hour by hour, the way the engine will most likely run.
+
+        Loads take solar greedily from the earliest hour that has enough to spare
+        (that is what the engine does live). Whatever solar can't cover is planned
+        on the grid in the last hours before the deadline, as the guarantee does,
+        or in the cheapest hours when off-peak pre-heat is allowed.
+        """
         tz = self.tz
         tariff = self.tariff_getter()
         now = self.engine.now()
-        start = now.replace(minute=0, second=0, microsecond=0)
-        end = start + timedelta(hours=48)
+        day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        start, end = day0, day0 + timedelta(days=2)
         fc = self.forecaster.hourly(start, end)
         arrays = self.settings.data["solar"]
+        hour_now = now.replace(minute=0, second=0, microsecond=0)
         slots = []
         cursor = start
         i = 0
@@ -89,12 +97,21 @@ class Planner:
                      for a in arrays}
             solar_wh = sum(v or 0 for v in solar.values())
             base = self.baseline_w.get(cursor.hour, 400.0)
+            if cursor < hour_now:
+                avail = 0.0
+            elif cursor == hour_now:
+                avail = 1 - now.minute / 60
+            else:
+                avail = 1.0
             slots.append({
                 "t": cursor.isoformat(),
-                "solar_wh": {k: v for k, v in solar.items()},
+                "past": cursor + timedelta(hours=1) <= now,
+                "avail": round(avail, 3),
+                "solar_wh": solar,
                 "solar_total_wh": round(solar_wh),
                 "baseline_wh": round(base),
                 "spare_wh": round(solar_wh - base),
+                "managed_wh": 0,
                 "import_c": tariff.import_c(cursor),
                 "export_c": tariff.export_c(cursor),
                 "band": tariff.band_name(cursor),
@@ -103,18 +120,23 @@ class Planner:
             cursor += timedelta(hours=1)
             i += 1
 
+        reserved: dict[str, float] = defaultdict(float)  # Wh promised to loads per slot
         loads_out = []
-        reserved = defaultdict(float)  # Wh already given to higher-priority loads per slot
         for cfg in sorted(self.settings.data["loads"], key=lambda c: c.get("priority", 99)):
             loads_out.extend(self._plan_load(cfg, slots, reserved, now, tariff))
+        for s in slots:
+            s["managed_wh"] = round(reserved[s["t"]])
+            s["left_wh"] = round(s["spare_wh"] - reserved[s["t"]])
         car = self._plan_car(slots, now, tariff)
+        days = [self._day_summary(day0 + timedelta(days=d), slots, loads_out, now, tariff)
+                for d in (0, 1)]
         summary = {
             "solar_today_kwh": self.forecaster.day_total_kwh(now.date()),
             "solar_tomorrow_kwh": self.forecaster.day_total_kwh(now.date() + timedelta(days=1)),
             "baseline_ready": bool(self.baseline_w),
         }
         self.plan = {"generated": now.isoformat(timespec="seconds"), "slots": slots,
-                     "loads": loads_out, "car": car, "summary": summary}
+                     "loads": loads_out, "days": days, "car": car, "summary": summary}
         return self.plan
 
     def _plan_load(self, cfg: dict, slots: list[dict], reserved: dict, now: datetime,
@@ -127,83 +149,181 @@ class Planner:
         if st:
             runtime_h = (st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s) / 3600
         power = float(cfg.get("rated_power_w", 0))
+        # Hourly-average spare the engine needs to start the load, and to keep it running
+        start_w = max(power * 0.9, float(cfg.get("start_spare_w") or 0) * 0.9)
+        keep_w = max(power - float(cfg.get("stop_import_w") or 300), 0)
         out = []
         for offset in (0, 1):
             day = (now + timedelta(days=offset)).date()
             done = runtime_h if offset == 0 else 0.0
             remaining = max(need_h - done, 0)
             win_start = _hhmm(day, cfg.get("allowed_start", "00:00"), self.tz)
+            win_end = _hhmm(day, cfg.get("allowed_end", "24:00"), self.tz)
+            solar_until = _hhmm(day, cfg.get("start_until") or cfg.get("allowed_end", "24:00"), self.tz)
             deadline = _hhmm(day, cfg.get("deadline", "17:00"), self.tz)
-            day_slots = [s for s in slots
-                         if win_start <= datetime.fromisoformat(s["t"]) < deadline
-                         and datetime.fromisoformat(s["t"]) >= now.replace(minute=0, second=0,
-                                                                            microsecond=0)]
-            entry = {"load": cfg["id"], "name": cfg["name"], "day": day.isoformat(),
-                     "need_h": need_h, "done_h": round(done, 2), "runs": [],
-                     "solar_h": 0.0, "grid_h": 0.0, "cost_c": 0.0}
+            open_slots = [s for s in slots if s["avail"] > 0
+                          and win_start <= datetime.fromisoformat(s["t"]) < win_end]
+            entry = {"load": cfg["id"], "name": cfg["name"], "icon": cfg.get("icon"),
+                     "day": day.isoformat(), "need_h": need_h, "done_h": round(done, 2),
+                     "deadline": cfg.get("deadline"), "runs": [], "solar_h": 0.0,
+                     "grid_h": 0.0, "grid_kwh": 0.0, "grid_cost_c": 0.0, "cost_c": 0.0}
             if remaining <= 0:
-                entry["message"] = f"Done: {done:.1f} h of {need_h:g} h already run"
+                entry["status"] = "done"
                 out.append(entry)
                 continue
-            # Solar first: slots with enough spare for the load, best first
-            usable = []
-            for s in day_slots:
-                spare = s["spare_wh"] - reserved[s["t"]]
-                if spare >= power * 0.85:
-                    usable.append((spare, s))
-            usable.sort(key=lambda x: -x[0])
             hours_left = remaining
-            for spare, s in usable:
-                if hours_left <= 0:
+            # 1. Solar, earliest first, the way the engine starts loads as soon as it can
+            running = False
+            for s in open_slots:
+                if hours_left <= 0.01:
                     break
-                take = min(1.0, hours_left)
+                spare = s["spare_wh"] - reserved[s["t"]]
+                if spare < (keep_w if running else start_w):
+                    running = False
+                    continue
+                if not running and datetime.fromisoformat(s["t"]) >= solar_until:
+                    continue  # no new solar starts this late
+                running = True
+                take = min(s["avail"], hours_left)
+                slot_t = datetime.fromisoformat(s["t"])
+                run_start = max(slot_t, now)
                 reserved[s["t"]] += power * take
                 hours_left -= take
                 kwh = power * take / 1000
-                cost = kwh * s["export_c"]  # solar used costs only the feed-in given up
-                entry["runs"].append({"t": s["t"], "h": take, "source": "solar",
+                cost = kwh * s["export_c"]  # solar used only gives up the feed-in
+                entry["runs"].append({"t": s["t"], "start": run_start.isoformat(),
+                                      "h": round(take, 3), "source": "solar",
                                       "kwh": round(kwh, 2), "cost_c": round(cost, 1)})
-                s["runs"].append({"load": cfg["id"], "source": "solar", "h": take})
+                s["runs"].append({"load": cfg["id"], "source": "solar", "h": round(take, 3)})
                 entry["solar_h"] += take
                 entry["cost_c"] += cost
-            if hours_left > 0:
-                # Grid top-up in the cheapest allowed slots before the deadline
-                free = [s for s in day_slots if all(r["load"] != cfg["id"] for r in s["runs"])]
-                free.sort(key=lambda s: (s["import_c"] - min(max(s["spare_wh"] - reserved[s["t"]], 0),
-                                                             power) / power * (s["import_c"] - s["export_c"]),
-                                         s["t"]))
-                for s in free:
-                    if hours_left <= 0:
+            # 2. Grid top-up before the deadline
+            if hours_left > 0.01:
+                taken = {r["t"] for r in entry["runs"]}
+                before = [s for s in open_slots if s["t"] not in taken
+                          and datetime.fromisoformat(s["t"]) < deadline]
+                if cfg.get("allow_offpeak_preheat"):
+                    before.sort(key=lambda s: (s["import_c"], s["t"]))
+                else:
+                    before.sort(key=lambda s: s["t"], reverse=True)  # as late as possible
+                late_ok = not before  # deadline already passed: catch up straight away
+                pool = before if before else [s for s in open_slots if s["t"] not in taken]
+                fill_late = bool(before) and not cfg.get("allow_offpeak_preheat")
+                for s in pool:
+                    if hours_left <= 0.01:
                         break
-                    take = min(1.0, hours_left)
-                    solar_part = min(max(s["spare_wh"] - reserved[s["t"]], 0), power) / power
+                    slot_t = datetime.fromisoformat(s["t"])
+                    usable_start = max(slot_t, now)
+                    usable_end = min(slot_t + timedelta(hours=1), deadline) if before \
+                        else slot_t + timedelta(hours=1)
+                    cap = (usable_end - usable_start).total_seconds() / 3600
+                    if cap <= 0.01:
+                        continue
+                    take = min(cap, hours_left)
+                    # as late as possible: sit at the end of the usable part of the hour
+                    run_start = usable_end - timedelta(hours=take) if fill_late else usable_start
+                    solar_part = min(max(s["spare_wh"] - reserved[s["t"]], 0), power) / power \
+                        if power else 0
                     kwh = power * take / 1000
-                    cost = kwh * (solar_part * s["export_c"] + (1 - solar_part) * s["import_c"])
+                    grid_kwh = kwh * (1 - solar_part)
+                    cost = kwh * solar_part * s["export_c"] + grid_kwh * s["import_c"]
                     reserved[s["t"]] += power * take
                     hours_left -= take
-                    entry["runs"].append({"t": s["t"], "h": take, "source": "grid",
+                    entry["runs"].append({"t": s["t"], "start": run_start.isoformat(),
+                                          "h": round(take, 3), "source": "grid",
                                           "kwh": round(kwh, 2), "cost_c": round(cost, 1),
                                           "solar_share": round(solar_part, 2)})
-                    s["runs"].append({"load": cfg["id"], "source": "grid", "h": take})
+                    s["runs"].append({"load": cfg["id"], "source": "grid", "h": round(take, 3)})
                     entry["grid_h"] += take
+                    entry["grid_kwh"] += grid_kwh
+                    entry["grid_cost_c"] += grid_kwh * s["import_c"]
                     entry["cost_c"] += cost
+                entry["late"] = late_ok
             entry["runs"].sort(key=lambda r: r["t"])
+            entry["blocks"] = _blocks(entry["runs"])
+            entry["short_h"] = round(max(hours_left, 0), 2)
+            for k in ("solar_h", "grid_h", "grid_kwh"):
+                entry[k] = round(entry[k], 2)
             entry["cost_c"] = round(entry["cost_c"], 1)
-            if entry["grid_h"] > 0:
-                grid_kwh = power * entry["grid_h"] / 1000
+            entry["grid_cost_c"] = round(entry["grid_cost_c"], 1)
+            entry["status"] = ("solar" if entry["grid_h"] == 0 and entry["short_h"] == 0
+                               else "short" if entry["short_h"] > 0 else "grid")
+            if entry["grid_h"] > 0 and not cfg.get("allow_offpeak_preheat"):
                 offpeak = self._offpeak_price(day, tariff)
-                msg = (f"Solar covers about {entry['solar_h']:.1f} h; about {entry['grid_h']:.1f} h "
-                       f"from the grid before {cfg.get('deadline')}")
-                if offpeak is not None:
-                    saving = grid_kwh * (max(r_c for r_c in [s['import_c'] for s in day_slots] or [0]) - offpeak)
-                    if saving > 20 and not cfg.get("allow_offpeak_preheat"):
-                        msg += (f". Heating that part overnight at {offpeak:g}c would save about "
-                                f"${saving / 100:.2f} (turn on off-peak pre-heat in Loads)")
-                entry["message"] = msg
-            else:
-                entry["message"] = f"Solar should cover the remaining {remaining:.1f} h"
+                if offpeak is not None and entry["grid_kwh"] > 0:
+                    avg_c = entry["grid_cost_c"] / entry["grid_kwh"]
+                    saving = entry["grid_kwh"] * (avg_c - offpeak)
+                    if saving > 20:
+                        entry["preheat_saving_c"] = round(saving, 1)
+                        entry["offpeak_c"] = offpeak
             out.append(entry)
         return out
+
+    def _day_summary(self, day0: datetime, slots: list[dict], loads: list[dict],
+                     now: datetime, tariff) -> dict[str, Any]:
+        """Everything the Plan page says about one day, in plain terms."""
+        day_end = day0 + timedelta(days=1)
+        ds = [s for s in slots if day0 <= datetime.fromisoformat(s["t"]) < day_end]
+        future = [s for s in ds if s["avail"] > 0]
+        solar_kwh = self.forecaster.day_total_kwh(day0.date())
+        sunny = [s for s in ds if s["solar_total_wh"] >= 200]
+        left_kwh = sum(max(s["left_wh"], 0) * s["avail"] for s in future
+                       if s["solar_total_wh"] >= 200) / 1000
+        car_cfg = self.settings.data["car"]
+        volts = float(car_cfg.get("voltage", 230)) * int(car_cfg.get("phases", 1))
+        car_min_w = float(car_cfg.get("min_a", 6)) * volts
+        car_max_w = float(car_cfg.get("max_a", 32)) * volts
+        car_kwh = sum(min(s["left_wh"], car_max_w) * s["avail"] for s in future
+                      if s["left_wh"] >= car_min_w) / 1000
+        day_loads = [l for l in loads if l["day"] == day0.date().isoformat()]
+        short = [l for l in day_loads if l["status"] in ("grid", "short")]
+        outlook = ("short" if short else "plenty" if left_kwh >= 8 else "enough")
+        if not future or (day0.date() == now.date() and not [s for s in future
+                                                            if s["solar_total_wh"] >= 200]):
+            outlook = "over"
+
+        def windows(pred, bridge=0):
+            """Runs of consecutive hours matching pred; gaps up to `bridge` hours are joined."""
+            out, cur, gap = [], [], []
+            for s in future:
+                if pred(s):
+                    if cur and gap and len(gap) <= bridge:
+                        cur.extend(gap)
+                    elif cur and gap:
+                        out.append(cur)
+                        cur = []
+                    gap = []
+                    cur.append(s)
+                elif cur:
+                    gap.append(s)
+            if cur:
+                out.append(cur)
+            return [{"start": w[0]["t"],
+                     "end": (datetime.fromisoformat(w[-1]["t"]) + timedelta(hours=1)).isoformat(),
+                     "avg_w": round(sum(max(x["left_wh"], 0) for x in w) / len(w)),
+                     "import_c": w[0]["import_c"]} for w in out]
+
+        prices = [s["import_c"] for s in ds]
+        lo, hi = (min(prices), max(prices)) if prices else (0, 0)
+        free = windows(lambda s: s["left_wh"] >= 1500, bridge=1)
+        in_free = {s["t"] for s in future for w in free if w["start"] <= s["t"] < w["end"]}
+        cheap = windows(lambda s: s["import_c"] <= lo + 0.01) if hi > lo else []
+        dear = (windows(lambda s: s["import_c"] >= hi - 0.01 and s["t"] not in in_free)
+                if hi > lo else [])
+        return {
+            "date": day0.date().isoformat(),
+            "is_today": day0.date() == now.date(),
+            "solar_kwh": solar_kwh,
+            "solar_left_kwh": round(sum(s["solar_total_wh"] * s["avail"] for s in future) / 1000, 1),
+            "sun_from": sunny[0]["t"] if sunny else None,
+            "sun_to": ((datetime.fromisoformat(sunny[-1]["t"]) + timedelta(hours=1)).isoformat()
+                       if sunny else None),
+            "left_kwh": round(left_kwh, 1),
+            "car_kwh": round(car_kwh, 1),
+            "outlook": outlook,
+            "windows": {"free_solar": free, "cheap": cheap, "dear": dear},
+            "price_low_c": lo, "price_high_c": hi,
+        }
 
     def _offpeak_price(self, day, tariff) -> float | None:
         prices = [tariff.import_c(datetime(day.year, day.month, day.day, h, tzinfo=self.tz))
@@ -263,4 +383,21 @@ def _on_fraction_by_hour(rows: list[dict], start: datetime, end: datetime, tz) -
             nxt = min(hour + timedelta(hours=1), b)
             out[int(hour.timestamp() * 1000)] += (nxt - cursor).total_seconds() / 3600
             cursor = nxt
+    return out
+
+
+def _blocks(runs: list[dict]) -> list[dict]:
+    """Merge back-to-back hourly runs of the same source into blocks."""
+    out: list[dict] = []
+    for r in sorted(runs, key=lambda r: r.get("start") or r["t"]):
+        t0 = datetime.fromisoformat(r.get("start") or r["t"])
+        if out and out[-1]["source"] == r["source"] and \
+                abs((datetime.fromisoformat(out[-1]["end"]) - t0).total_seconds()) < 61:
+            b = out[-1]
+            b["end"] = (t0 + timedelta(hours=r["h"])).isoformat()
+            b["h"] = round(b["h"] + r["h"], 2)
+            b["cost_c"] = round(b["cost_c"] + r["cost_c"], 1)
+        else:
+            out.append({"start": r["t"], "end": (t0 + timedelta(hours=r["h"])).isoformat(),
+                        "source": r["source"], "h": r["h"], "cost_c": r["cost_c"]})
     return out

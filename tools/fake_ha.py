@@ -111,6 +111,9 @@ class Sim:
 sim = Sim()
 
 
+FC_SCALE = float(os.environ.get("FAKE_FORECAST_SCALE", "1"))  # e.g. 0.35 for a cloudy forecast
+
+
 def forecast_payload() -> dict:
     now = datetime.now(TZ)
     out = {"01KNG0JJVVN3QRZQD8SZFBN3ZF": {"wh_hours": {}},
@@ -121,10 +124,11 @@ def forecast_payload() -> dict:
     while t < now.replace(hour=0, minute=0) + timedelta(days=2):
         key = t.astimezone(timezone.utc).isoformat()
         mid = t + timedelta(minutes=30)
-        out["01KNG0JJVVN3QRZQD8SZFBN3ZF"]["wh_hours"][key] = round(solar_w(mid, 5900, 0, 0))
+        k = FC_SCALE if t.date() > now.date() else 1.0
+        out["01KNG0JJVVN3QRZQD8SZFBN3ZF"]["wh_hours"][key] = round(solar_w(mid, 5900, 0, 0) * k)
         if t >= now.replace(hour=0, minute=0, second=0, microsecond=0):
-            out["01M9YJ7MHSW9YYSNY5XEHE187W"]["wh_hours"][key] = round(solar_w(mid, 1900, -0.8, 0))
-            out["01M9YJ7S9ZJS22N5QZYT3C328Z"]["wh_hours"][key] = round(solar_w(mid, 1500, 0.4, 0))
+            out["01M9YJ7MHSW9YYSNY5XEHE187W"]["wh_hours"][key] = round(solar_w(mid, 1900, -0.8, 0) * k)
+            out["01M9YJ7S9ZJS22N5QZYT3C328Z"]["wh_hours"][key] = round(solar_w(mid, 1500, 0.4, 0) * k)
         t += timedelta(hours=1)
     return out
 

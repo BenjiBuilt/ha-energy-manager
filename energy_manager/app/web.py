@@ -220,7 +220,7 @@ class Api:
         return web.json_response(await self._cached(f"tl:{day}", ttl, fetch))
 
     async def plan(self, request: web.Request) -> web.Response:
-        return web.json_response(self.s.planner.plan or self.s.planner.build())
+        return web.json_response(self.s.planner.build())
 
     async def log(self, request: web.Request) -> web.Response:
         raw = request.query.get("date")

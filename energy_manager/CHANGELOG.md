@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Plan page rewritten around plain questions: is there enough sun, what runs when, what will the grid cost, and when are the best times to use power.
+  - Today / Tomorrow switch (tomorrow by default in the afternoon and evening).
+  - Headline verdict per day, with one line per load and the cost of any grid top-up.
+  - Day timeline: forecast solar against your usual use, one lane per load showing solar or grid runs, spare solar left over, and the price bands. Today also shows the actual solar so far.
+  - Best times to use power: free solar window, cheapest and dearest hours.
+  - Car: overnight top-up advice and how much spare solar there is to charge from.
+- Planner now plans the way the engine runs: loads start at the earliest hour with enough spare solar (start and keep-running thresholds), grid top-ups run as late as possible and finish at the deadline, and off-peak pre-heat is only planned when allowed (otherwise shown as a possible saving).
+
 ## 0.2.2
 
 - Tablet mode reads and navigates the top Home Assistant window (the app sits two frames deep).
