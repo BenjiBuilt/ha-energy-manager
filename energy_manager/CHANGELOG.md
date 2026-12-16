@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed: browsers kept old copies of the page scripts after an update. Script and style URLs now carry the version, so every update shows straight away.
+
 ## 0.4.1
 
 - Today and History: each tile now says what it's compared with ("▼ 20% less than yesterday (70.9 kWh)"), with a note above the tiles naming the comparison ("yesterday up to 8 pm, so both cover the same hours"). Green means better, orange worse, grey neutral (selling). Self-sufficiency compares in points and net cost in dollars.

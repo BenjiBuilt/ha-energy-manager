@@ -352,11 +352,25 @@ def build_app(app_state) -> web.Application:
     r.add_get("/api/entities", api.entities)
     r.add_get("/api/forecast-entries", api.forecast_entries)
 
-    async def index(request: web.Request) -> web.FileResponse:
-        resp = web.FileResponse(os.path.join(STATIC, "index.html"))
-        resp.headers["Cache-Control"] = "no-cache"
+    # Version the script and style URLs so a browser never keeps an old copy after an update
+    with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as fh:
+        index_html = fh.read().replace('.js"', f'.js?v={__version__}"').replace(
+            '.css"', f'.css?v={__version__}"')
+
+    async def index(request: web.Request) -> web.Response:
+        return web.Response(text=index_html, content_type="text/html",
+                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+    @web.middleware
+    async def static_cache(request: web.Request, handler):
+        resp = await handler(request)
+        if request.path.startswith("/static/"):
+            # Safe to keep forever: every release changes the ?v= in the URL
+            resp.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
+                                             if request.query.get("v") else "no-cache")
         return resp
 
+    app.middlewares.append(static_cache)
     r.add_get("/", index)
     r.add_static("/static/", STATIC, append_version=False)
     return app
