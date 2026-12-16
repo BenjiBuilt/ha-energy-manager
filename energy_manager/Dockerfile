@@ -13,5 +13,5 @@ COPY web ./web
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 
-LABEL io.hass.type="addon" io.hass.version="0.4.0"
+LABEL io.hass.type="addon" io.hass.version="0.4.1"
 CMD ["/run.sh"]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Today and History: each tile now says what it's compared with ("▼ 20% less than yesterday (70.9 kWh)"), with a note above the tiles naming the comparison ("yesterday up to 8 pm, so both cover the same hours"). Green means better, orange worse, grey neutral (selling). Self-sufficiency compares in points and net cost in dollars.
+- Comparisons only use complete hours, so today and yesterday cover exactly the same time.
+
 ## 0.4.0
 
 - Car charging plan:

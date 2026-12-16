@@ -96,11 +96,14 @@ class History:
         if compare:
             prev = previous_anchor(period, anchor)
             p_start, p_end, p_bucket = period_range(period, prev, tz)
-            # Compare like with like: the same elapsed share of the previous period
-            elapsed = end_capped - start
-            prev_data = await self._collect(p_start, min(p_end, p_start + elapsed), p_bucket,
-                                            totals_only=True)
-            data["previous"] = {"anchor": prev.isoformat(), "totals": prev_data["totals"]}
+            # Compare like with like: the same complete hours of the previous period
+            # (the current hour's statistics only exist once it ends)
+            elapsed = min(end, now.replace(minute=0, second=0, microsecond=0)) - start
+            p_until = min(p_end, p_start + elapsed)
+            prev_data = await self._collect(p_start, p_until, p_bucket, totals_only=True)
+            data["previous"] = {"anchor": prev.isoformat(), "totals": prev_data["totals"],
+                                "start": p_start.isoformat(), "end": p_until.isoformat(),
+                                "partial": p_until < p_end}
         return data
 
     async def _collect(self, start: datetime, end: datetime, bucket: str,

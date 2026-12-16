@@ -28,17 +28,69 @@ function solarBuckets(data, labelFn, tipFn) {
   }));
 }
 
-function kpiRow(t, prev) {
-  const p = prev || {};
-  const fk = (v) => EM.fmtKWh(v, 1);
+// Words for "compared with what": short for the tiles, long for the note above them.
+function compareWords(data) {
+  const prev = data.previous;
+  if (!prev) return null;
+  const period = data.period;
+  const pa = new Date(prev.anchor + "T12:00:00");
+  const untilTxt = prev.partial ? new Date(prev.end).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", " ") : "";
+  if (period === "day") {
+    const isYesterday = EM.isoDate(new Date(Date.now() - 86400e3)) === prev.anchor;
+    const name = isYesterday ? "yesterday" : pa.toLocaleDateString("en-AU", { weekday: "long" });
+    const longName = isYesterday ? "yesterday" : pa.toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" });
+    return { short: name, long: prev.partial ? `${longName} up to ${untilTxt}, so both cover the same hours` : `${longName}, the day before` };
+  }
+  if (period === "week") return { short: "last week", long: prev.partial ? "the same days of last week" : "the week before" };
+  if (period === "month") {
+    const m = pa.toLocaleDateString("en-AU", { month: "long" });
+    return { short: m, long: prev.partial ? `the same days of ${m}` : m };
+  }
+  const y = String(pa.getFullYear());
+  return { short: y, long: prev.partial ? `${y} up to the same date` : y };
+}
+
+// One comparison line: kind = pct (energy), points (a share), money (cents)
+function cmp(now, before, words, { goodUp = null, kind = "pct" } = {}) {
+  if (!words || before === null || before === undefined || now === null || now === undefined) return "";
+  let diff, txt;
+  if (kind === "points") {
+    diff = (now - before) * 100;
+    if (Math.abs(diff) < 1) return `<div class="k-cmp">About the same as ${words.short} (${fmtPct(before)})</div>`;
+    txt = `${Math.abs(diff).toFixed(0)} points ${diff > 0 ? "higher" : "lower"}`;
+  } else if (kind === "money") {
+    diff = now - before;
+    if (Math.abs(diff) < 5) return `<div class="k-cmp">About the same as ${words.short} (${fmtC(before)})</div>`;
+    txt = `${fmtC(Math.abs(diff))} ${diff > 0 ? "more" : "less"}`;
+  } else {
+    if (Math.abs(before) < 0.05) return "";
+    diff = ((now - before) / Math.abs(before)) * 100;
+    if (Math.abs(diff) < 1) return `<div class="k-cmp">About the same as ${words.short} (${EM.fmtKWhShort(before)} kWh)</div>`;
+    txt = `${Math.abs(diff).toFixed(0)}% ${diff > 0 ? "more" : "less"}`;
+  }
+  const tone = goodUp === null ? "neutral" : (diff > 0) === goodUp ? "good" : "bad";
+  const was = kind === "points" ? fmtPct(before) : kind === "money" ? fmtC(before) : `${EM.fmtKWhShort(before)} kWh`;
+  return `<div class="k-cmp"><span class="delta ${tone}">${diff > 0 ? "▲" : "▼"} ${txt}</span> than ${words.short} <span class="k-was">(${was})</span></div>`;
+}
+
+function kpiRow(t, data) {
+  const p = data.previous?.totals || {};
+  const w = compareWords(data);
+  const isToday = data.period === "day" && data.anchor === EM.today();
+  const fc = t.forecast ? `${isToday ? "Forecast up to now" : "Forecast was"} ${EM.fmtKWhShort(t.forecast)} kWh` : "";
   return [
-    EM.kpi("Solar produced", EM.fmtKWhShort(t.solar), "kWh", t.forecast ? `forecast ${EM.fmtKWhShort(t.forecast)} kWh` : EM.delta(t.solar, p.solar, true, fk), "var(--solar-1)"),
-    EM.kpi("Home used", EM.fmtKWhShort(t.house), "kWh", EM.delta(t.house, p.house, false, fk), "var(--home)"),
-    EM.kpi("Bought from grid", EM.fmtKWhShort(t.import), "kWh", `${fmtC(t.cost_c)} · ${EM.delta(t.import, p.import, false, fk) || ""}`, "var(--grid)"),
-    EM.kpi("Sold to grid", EM.fmtKWhShort(t.export), "kWh", `${fmtC(t.credit_c)} credit`, "var(--export)"),
-    EM.kpi("Self-sufficiency", fmtPct(t.self_sufficiency), "", `Solar used at home ${fmtPct(t.self_consumption)}`),
-    EM.kpi("Net cost", fmtC(t.net_cost_c), "", `incl. ${fmtC(t.supply_c)} supply · saved ${fmtC(t.savings_c)} vs no solar`),
+    EM.kpi("Solar produced", EM.fmtKWhShort(t.solar), "kWh", fc + cmp(t.solar, p.solar, w, { goodUp: true }), "var(--solar-1)"),
+    EM.kpi("Home used", EM.fmtKWhShort(t.house), "kWh", cmp(t.house, p.house, w, { goodUp: false }), "var(--home)"),
+    EM.kpi("Bought from grid", EM.fmtKWhShort(t.import), "kWh", `Cost ${fmtC(t.cost_c)}` + cmp(t.import, p.import, w, { goodUp: false }), "var(--grid)"),
+    EM.kpi("Sold to grid", EM.fmtKWhShort(t.export), "kWh", `Earned ${fmtC(t.credit_c)}` + cmp(t.export, p.export, w), "var(--export)"),
+    EM.kpi("Self-sufficiency", fmtPct(t.self_sufficiency), "", `Share of home use covered by solar` + cmp(t.self_sufficiency, p.self_sufficiency, w, { goodUp: true, kind: "points" })),
+    EM.kpi("Net cost", fmtC(t.net_cost_c), "", `Incl. ${fmtC(t.supply_c)} supply · ${fmtC(t.savings_c)} saved by solar` + cmp(t.net_cost_c, p.net_cost_c, w, { goodUp: false, kind: "money" })),
   ].join("");
+}
+
+function compareNote(data) {
+  const w = compareWords(data);
+  return w ? `<span class="delta neutral">▲▼</span> Arrows compare with <b>${esc(w.long)}</b>.` : "";
 }
 
 function consumersCard(t, names) {
@@ -112,6 +164,7 @@ EM.pages.today = {
         <div class="period"><button class="icon-btn" id="d-prev" aria-label="Previous day">${EM.icons.chevL}</button>
           <span class="label" id="d-label"></span><button class="icon-btn" id="d-next" aria-label="Next day">${EM.icons.chevR}</button>
           <span class="spacer" style="flex:1"></span><span class="sub muted small" id="d-updated"></span></div>
+        <div class="cmp-note" id="t-cmp"></div>
         <div class="kpis" id="t-kpis"><div class="skeleton" style="grid-column:1/-1;min-height:84px"></div></div>
         <div class="card"><div class="card-head"><h2>Power through the day</h2><span class="spacer"></span><span id="t-leg"></span></div><div id="t-power"></div>
           <div class="card-head" style="margin:14px 0 4px"><span class="sub">Grid: above the line is buying, below is selling</span></div><div id="t-grid"></div></div>
@@ -136,7 +189,8 @@ EM.pages.today = {
       powerCharts(day, $("#t-power"), $("#t-grid")),
       timelineCard(day, $("#t-tl")),
     ]);
-    $("#t-kpis").innerHTML = kpiRow(data.totals, data.previous?.totals);
+    $("#t-kpis").innerHTML = kpiRow(data.totals, data);
+    $("#t-cmp").innerHTML = compareNote(data);
     if (isToday && data.forecast_hours) {
       // Hours still to come show the forecast so the solar chart covers the whole day
       const fcAt = {};
@@ -164,8 +218,8 @@ EM.pages.history = {
         <button class="icon-btn" id="h-prev" aria-label="Previous">${EM.icons.chevL}</button>
         <span class="label" id="h-label">…</span>
         <button class="icon-btn" id="h-next" aria-label="Next">${EM.icons.chevR}</button>
-        <span class="muted small" id="h-cmp"></span>
       </div>
+      <div class="cmp-note" id="h-cmp"></div>
       <div class="kpis" id="h-kpis"><div class="skeleton" style="grid-column:1/-1;min-height:84px"></div></div>
       <div class="grid g-2">
         <div class="card"><div class="card-head"><h2>Energy</h2><span class="spacer"></span><span class="sub">kWh</span></div>${EM.legend([{ name: "From grid", colour: "var(--grid)" }, { name: "From solar", colour: "var(--solar-1)" }, { name: "To grid", colour: "var(--export)" }])}<div id="h-energy" class="skeleton"></div></div>
@@ -181,8 +235,8 @@ EM.pages.history = {
     const lbl = periodLabel(st.period, data);
     $("#h-label").textContent = lbl;
     $("#h-next").disabled = new Date(data.end) > new Date();
-    $("#h-cmp").textContent = data.previous ? `Compared with the same part of the previous ${st.period}` : "";
-    $("#h-kpis").innerHTML = kpiRow(data.totals, data.previous?.totals);
+    $("#h-cmp").innerHTML = compareNote(data);
+    $("#h-kpis").innerHTML = kpiRow(data.totals, data);
     const arrays = EM.state.settings.solar;
     $("#h-solar-leg").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name, colour: EM.solarColour(i) })), { name: "Forecast", colour: "var(--forecast)", kind: "dash" }]);
     const [labelFn, tipFn] = bucketLabels(st.period);
