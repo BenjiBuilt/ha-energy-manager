@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Battery & plans: the saving total under "Where the saving comes from" matches the headline exactly.
+
 ## 0.6.1
 
 - Battery & plans: the car's weekly use is measured once it has 3 days of data (it says when that's still rough), and the page says whether the car is included.

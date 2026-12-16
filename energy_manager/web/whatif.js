@@ -247,7 +247,7 @@ function drawWhy(r) {
   if (Math.abs(dc) >= 50) rows.push({ v: dc, label: "Daily credits earned", foot: "for keeping off the grid in the credit window" });
   rows.sort((a, b) => b.v - a.v);
   const max = Math.max(...rows.map((x) => Math.abs(x.v)), 1);
-  const total = rows.reduce((a, x) => a + x.v, 0);
+  const total = base.total_c_yr - bat.total_c_yr;
   host.innerHTML = `
     <div class="card-head"><h2>Where the saving comes from</h2><span class="sub">per year</span></div>
     <div class="wi-why">${rows.map((x) => `
