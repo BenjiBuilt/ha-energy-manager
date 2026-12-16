@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: an unavailable switch (e.g. the pool pump dropping off Zigbee) logged a line every 10 seconds.
+- A load still short of its minimum after its deadline now says it is catching up, instead of quoting the passed deadline.
+
 ## 0.2.0
 
 - New Now page: power flow with moving dots and rings showing where solar and home power come from, a "using now" list, a spare-solar gauge marking where each load starts, a 24-hour price ribbon, load tiles with daily-minimum rings (old automation vs app in shadow mode), and today's totals with a power chart.

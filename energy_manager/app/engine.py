@@ -413,6 +413,9 @@ class Engine:
         deadline = _hhmm(now.date(), cfg.get("deadline", "17:00"), self.tz)
         latest_start = deadline - timedelta(seconds=remaining_s)
         done = _hours(runtime_s)
+        if now >= deadline:
+            return True, (f"Catching up: {done} of {need_h:g} h done and the "
+                          f"{cfg.get('deadline')} deadline has passed"), latest_start
         if now >= latest_start:
             return True, (f"Guarantee: {done} of {need_h:g} h done, must run to finish "
                           f"by {cfg.get('deadline')}"), latest_start
@@ -568,13 +571,13 @@ class Engine:
     def _set(self, now: datetime, cfg: dict, st: LoadState, on: bool, reason: str,
              status: str) -> None:
         changed = on != st.virtual_on
-        category_changed = status != st.status
         if changed:
             st.virtual_on = on
             st.virtual_changed = now.isoformat()
-        if st.status == "unavailable" and self.ha.is_on(cfg.get("switch")) is None:
+        if cfg.get("switch") and self.ha.is_on(cfg.get("switch")) is None:
             status = "unavailable"
             reason = f"{cfg['name']} switch is unavailable in HA. " + reason
+        category_changed = status != st.status
         st.reason = reason
         st.status = status
         st.expected_w = self._load_power(cfg, st, on)

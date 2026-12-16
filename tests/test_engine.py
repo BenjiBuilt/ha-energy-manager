@@ -158,3 +158,13 @@ async def test_runtime_counts_and_day_rolls(tmp_path):
     # Rolled over midnight: yesterday saved, today restarted
     assert h.engine.days and h.engine.days[-1]["day"] == "2026-12-16"
     assert h.load("pool").runtime_actual_s < 120
+
+
+async def test_unavailable_switch_logged_once(house):
+    house.ha.put(POOL, "unavailable")
+    house.solar_w = 0
+    house.time = house.time.replace(hour=15)
+    await house.run(120)
+    rows = [r for r in house.engine.log if r["load"] == "pool"]
+    assert len(rows) <= 2
+    assert house.load("pool").status == "unavailable"
