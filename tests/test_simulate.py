@@ -126,11 +126,16 @@ def test_car_gets_its_week_and_charges_off_peak():
 
 def test_car_grid_energy_never_comes_from_the_battery():
     hours = [sim.Hour(h.t, h.load, h.solar, 3.0 if h.t.hour == 2 else 0.0) for h in year_of_hours(3)]
-    bat = sim.Battery(35.0, 10, reserve_pct=10, grid_charge=False)
+    bat = sim.Battery(35.0, 10, reserve_pct=10, grid_charge=False, car_from_battery=False)
     rows = sim.run(hours, sim.Pricer(NIGHT_SHIFT), bat, 6.0)
     for r, h in zip(rows, hours):
         if h.t.hour == 2:
             assert r["imp"] >= 3.0 - 1e-6
+    # allowed to: a full battery covers it (Night Shift's cheap hours still use the grid)
+    flat = {"name": "Flat", "type": "flat", "supply_c_day": 100, "feed_in_c_kwh": 3,
+            "bands": [{"name": "All day", "c_kwh": 30, "start": "00:00", "end": "24:00"}]}
+    rows = sim.run(hours, sim.Pricer(flat), sim.Battery(35.0, 10, reserve_pct=10), 6.0)
+    assert sum(r["imp"] for r in rows if r["t"].hour == 2 and r["t"].day > 5) < 3.0
 
 
 def _stats(days, start, shed_from_day=None, glitch_day=None, car_day=None):

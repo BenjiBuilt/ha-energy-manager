@@ -174,7 +174,7 @@ DEFAULTS: dict[str, Any] = {
         "car_kwh_week": None,  # None = measured from the car
         "battery_price": None,  # $ after rebates, for payback
         "params": {"usable_kwh": 35.04, "power_kw": 10.0, "reserve_pct": 10, "rt_eff": 90,
-                   "grid_charge": True, "export": True, "plan": "current"},
+                   "grid_charge": True, "export": True, "car_from_battery": True, "plan": "current"},
     },
     "forecast": {
         "learn": True,

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0
+## 0.7.1
 
 - Battery & plans: 10 Energex plans added from the government's plan data (16 Dec 2026):
   - Origin Battery Earner (formerly Battery Starter), Battery Charge and Solar Sharer
@@ -9,6 +9,7 @@
 - Plans can cap a rate to the first so many kWh a day (free windows, export bonuses). The rest is priced by the next matching rate, as on the bill.
 - Daily credits can be judged hour by hour (ZEROHERO: 0.03 kWh or less in each hour 6–9 pm).
 - Battery rules:
+  - the car can charge from the battery outside the cheap hours (on by default, switch under "Battery rules and the car")
   - it only waits for cheap hours, and only charges from the grid in them, when they beat the dear hours by more than the battery loses
   - it only exports stored energy when that clears 5c/kWh over refilling it
   - free windows stop filling the battery or the car once the day's free kWh are used up

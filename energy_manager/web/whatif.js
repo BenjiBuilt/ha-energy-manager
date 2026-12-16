@@ -150,6 +150,7 @@ function drawHero(r) {
         <div class="field"><label>Car charging per week (kWh)</label><input type="number" min="0" step="1" id="wi-car" value="${s.car_kwh_week ?? ""}" placeholder="${r.car_kwh_week_measured ? `measured: ${Math.round(r.car_kwh_week_measured)}` : "0"}"><div class="hint">${r.car_kwh_week_measured ? `Tessy has used about ${Math.round(r.car_kwh_week_measured)} kWh a week over the last ${r.info.car_measured_days} days${r.info.car_measured_days < 14 ? " (only a few days so far, so it's rough)" : ""}. Leave blank to use that.` : "From the wall. 0 leaves the car out."}</div></div>
         <div class="field check"><label><input type="checkbox" id="wi-gc" ${p.grid_charge !== false ? "checked" : ""}> Top up from the grid in the cheapest hours when a short day is coming</label></div>
         <div class="field check"><label><input type="checkbox" id="wi-ex" ${p.export !== false ? "checked" : ""}> Sell stored energy when a bonus feed-in rate pays more than refilling</label></div>
+        <div class="field check"><label><input type="checkbox" id="wi-cb" ${p.car_from_battery !== false ? "checked" : ""}> Let the car charge from the battery outside the cheap hours</label></div>
       </div>
     </details>
     <div class="wi-result">${bat ? `
@@ -191,6 +192,7 @@ function drawHero(r) {
   $("#wi-eff").onchange = (e) => change({ rt_eff: num(e.target) ?? 90 });
   $("#wi-gc").onchange = (e) => change({ grid_charge: e.target.checked });
   $("#wi-ex").onchange = (e) => change({ export: e.target.checked });
+  $("#wi-cb").onchange = (e) => change({ car_from_battery: e.target.checked });
   $("#wi-car").onchange = (e) => { saveWhatif({ car_kwh_week: num(e.target) }); compute(); };
   const more = $("#wi-more");
   more.open = !!W.moreOpen;
@@ -463,7 +465,7 @@ function drawHow(r) {
       <li><b>Your real year.</b> ${i.days_used} days of hourly meter readings, ${dateLong(i.start)} to ${dateLong(i.end)}${i.days_skipped ? `, skipping ${i.days_skipped} days with meter glitches (${esc(why)})` : ""}. Totals are scaled to a full year.</li>
       ${filled ? `<li><b>The shed is in for the whole year.</b> ${filled}</li>` : ""}
       ${r.car_kwh_week ? `<li><b>The car.</b> Tessy's charging since November is taken out of the history (${kwh(i.car_history_removed_kwh || 0)}) and replaced with ${Math.round(r.car_kwh_week)} kWh a week, charged the way Energy Manager does it: spare solar while it's home, then the cheapest hours before each departure in the car's weekly schedule. Each plan charges it at its own cheapest times.</li>` : ""}
-      <li><b>The battery rules</b> are the ones Energy Manager will run. It charges from spare solar and covers the house down to the ${p.reserve_pct ?? 10}% reserve. ${p.grid_charge !== false ? "In the cheapest hours it rests while the grid covers the house, and tops up only as much as the next stretch needs. A free window fills it." : "It never charges from the grid."} ${p.export !== false ? "It only sells stored energy when a bonus feed-in rate beats what it costs to refill." : "It never exports stored energy."} The car never charges from the battery.</li>
+      <li><b>The battery rules</b> are the ones Energy Manager will run. It charges from spare solar and covers the house down to the ${p.reserve_pct ?? 10}% reserve. ${p.grid_charge !== false ? "In the cheapest hours it rests while the grid covers the house, and tops up only as much as the next stretch needs. A free window fills it." : "It never charges from the grid."} ${p.export !== false ? "It only sells stored energy when a bonus feed-in rate beats what it costs to refill, by at least 5c a kWh." : "It never exports stored energy."} ${p.car_from_battery !== false ? "The car can charge from the battery outside the cheap hours, so a battery filled in a free window can charge it overnight." : "The car never charges from the battery."}</li>
       <li><b>A good forecast is assumed.</b> The replay knows how much sun the next day brings, as Solcast roughly would, so real savings may be a little lower.</li>
       <li><b>Not counted:</b> extra solar once the house panels move to a 10 kW battery inverter (the 6 kW Fronius clips them now), battery wear, and limits like a 50 kWh daily cap on a free window. Each hour is netted, so short spikes inside an hour don't show.</li>
     </ul>`;

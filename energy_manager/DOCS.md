@@ -67,13 +67,14 @@ Prices come from the plans in Settings → Energy plan. Each plan applies from i
   - covers the house down to the reserve
   - rests in the cheapest hours and tops up only what the next stretch needs
   - fills in free windows
-  - sells stored energy only when a bonus feed-in beats refilling
-  - never charges the car
+  - only waits for cheap hours, and only charges from the grid in them, when they beat the dear hours by more than it loses
+  - sells stored energy only when a bonus feed-in beats refilling by 5c/kWh or more
+  - can charge the car outside the cheap hours (there's a switch for this)
 - **Forecasts**: the replay assumes a good forecast of the next day.
-- **Plans to compare** are kept separately from your real plan. A plan can have:
-  - free windows: an import rate of 0
+- **Plans to compare** are kept separately from your real plan. The list starts with Energex plans read from the government's plan data (Energy Made Easy). A plan can have:
+  - free windows: an import rate of 0, optionally only for the first so many kWh a day (the rest goes to the next matching rate)
   - bonus feed-in windows, with an optional daily kWh limit
-  - daily credits: paid when imports in a window stay under a limit
+  - daily credits: paid when imports in a window stay under a limit, in total or in each hour
   - other yearly credits
 - **Wholesale plans** can only be costed at an average price. A battery run against real wholesale prices usually does better than that average shows.
 

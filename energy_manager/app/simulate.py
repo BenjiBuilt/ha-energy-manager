@@ -46,6 +46,7 @@ class Battery:
     reserve_pct: float = 10.0
     grid_charge: bool = True
     export: bool = True
+    car_from_battery: bool = True  # the car may run on stored energy outside cheap hours
 
 
 # ---------------------------------------------------------------- plans
@@ -309,6 +310,10 @@ def run(hours: list[Hour], pricer: Pricer, battery: Battery | None,
                         "curtailed": max(-x, 0.0) - exp})
         return out
 
+    if battery.car_from_battery:
+        # the car's grid charging becomes ordinary load the battery can cover
+        net = [h.load + h.car_grid - h.solar for h in hours]
+    car_fixed = [0.0 if battery.car_from_battery else h.car_grid for h in hours]
     cap = battery.usable_kwh
     reserve = cap * battery.reserve_pct / 100
     eff = battery.rt_eff ** 0.5
@@ -359,7 +364,7 @@ def run(hours: list[Hour], pricer: Pricer, battery: Battery | None,
                 soc -= d / eff
                 flow += d
                 imp = x - d
-        pricer.import_split(h.t, imp + h.car_grid, iused)
+        pricer.import_split(h.t, imp + car_fixed[i], iused)
         # top up from the grid in cheap hours
         if battery.grid_charge and cheap_now and flow < P:
             if imp_c[i] <= FREE_C:
@@ -394,7 +399,7 @@ def run(hours: list[Hour], pricer: Pricer, battery: Battery | None,
         curtailed = max(exp - limit, 0.0)
         exp = min(exp, limit)
         pricer.export_value(h.t, exp, used)
-        out.append({"t": h.t, "imp": imp + h.car_grid, "exp": exp, "soc": soc, "curtailed": curtailed,
+        out.append({"t": h.t, "imp": imp + car_fixed[i], "exp": exp, "soc": soc, "curtailed": curtailed,
                     "solar_in": charge})
     return out
 

@@ -155,7 +155,8 @@ class WhatIf:
                            rt_eff=float(params.get("rt_eff", 90)) / 100,
                            reserve_pct=float(params.get("reserve_pct", 10)),
                            grid_charge=bool(params.get("grid_charge", True)),
-                           export=bool(params.get("export", True)))
+                           export=bool(params.get("export", True)),
+                           car_from_battery=bool(params.get("car_from_battery", True)))
 
     def _compare(self, hours: list[sim.Hour], info: dict, params: dict,
                  car: sim.CarUse | None) -> dict[str, Any]:
