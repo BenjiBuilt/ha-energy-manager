@@ -1,0 +1,188 @@
+"""Entry point: wire everything together and run the loops."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+from datetime import datetime
+
+from aiohttp import web
+
+from . import __version__
+from .engine import Engine
+from .forecast import Forecaster
+from .ha import HAClient
+from .history import History
+from .planner import Planner
+from .settings import Settings
+from .tariff import Tariff
+from .web import build_app
+
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+PORT = int(os.environ.get("PORT", "8099"))
+_LOGGER = logging.getLogger("energy_manager")
+
+
+class AppState:
+    def __init__(self) -> None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        self.settings = Settings(os.path.join(DATA_DIR, "settings.json"))
+        self.ha = HAClient()
+        self._tariff: Tariff | None = None
+        self._tariff_src: str | None = None
+        self.forecaster = Forecaster(self.ha, self.settings, DATA_DIR)
+        self.engine = Engine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
+        self.planner = Planner(self.ha, self.settings, self.tariff, self.forecaster, self.engine)
+        self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
+        self._lock = asyncio.Lock()
+        self._published: dict[str, tuple] = {}
+
+    def tariff(self) -> Tariff:
+        import json
+        src = json.dumps(self.settings.data["energy_plans"], sort_keys=True)
+        if src != self._tariff_src:
+            self._tariff = Tariff(self.settings.data["energy_plans"])
+            self._tariff_src = src
+        return self._tariff  # type: ignore[return-value]
+
+    async def resubscribe(self) -> None:
+        """Settings may name new entities: make sure their states are loaded."""
+        if self.ha.connected.is_set():
+            await self.ha.refresh_states()
+
+    async def cycle(self) -> None:
+        async with self._lock:
+            await self.engine.tick()
+            await self.publish()
+
+    # ------------------------------------------------------------- publishing
+    async def _pub(self, entity_id: str, state, attributes: dict) -> None:
+        key = (str(state), repr(sorted(attributes.items())))
+        if self._published.get(entity_id) == key:
+            return
+        self._published[entity_id] = key
+        try:
+            await self.ha.set_state(entity_id, state, attributes)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Publish %s failed: %s", entity_id, err)
+
+    async def publish(self) -> None:
+        snap = self.engine.snapshot
+        status = self.engine.status()
+        base = {"attribution": "Energy Manager"}
+        spare = snap.get("base_spare_avg_w")
+        await self._pub("sensor.energy_manager_spare_solar",
+                        round(spare) if spare is not None else "unknown",
+                        {**base, "unit_of_measurement": "W", "device_class": "power",
+                         "state_class": "measurement", "friendly_name": "Energy Manager spare solar",
+                         "icon": "mdi:solar-power"})
+        await self._pub("sensor.energy_manager_status",
+                        "shadow" if self.settings.shadow else "live",
+                        {**base, "friendly_name": "Energy Manager mode", "icon": "mdi:robot",
+                         "stale": snap.get("stale")})
+        for load in status["loads"]:
+            await self._pub(f"sensor.energy_manager_{load['id']}",
+                            load["status"],
+                            {**base, "friendly_name": f"Energy Manager {load['name']}",
+                             "icon": "mdi:water-boiler" if load["id"] == "hot_water" else "mdi:pool",
+                             "decision": "on" if load["decision_on"] else "off",
+                             "reason": load["reason"], "mode": load["mode"],
+                             "runtime_today_h": load["runtime_h"],
+                             "daily_min_h": load["daily_min_h"]})
+        car = status["car"]
+        await self._pub("sensor.energy_manager_car", car["status"],
+                        {**base, "friendly_name": "Energy Manager car", "icon": "mdi:car-electric",
+                         "reason": car["reason"], "plan": car["plan"], "target_a": car["target_a"]})
+        now = datetime.now(self.engine.tz)
+        t = self.tariff()
+        await self._pub("sensor.energy_manager_import_price", round(t.import_c(now), 2),
+                        {**base, "unit_of_measurement": "c/kWh", "friendly_name":
+                         "Energy Manager import price", "band": t.band_name(now),
+                         "icon": "mdi:cash"})
+        await self._pub("sensor.energy_manager_export_price", round(t.export_c(now), 2),
+                        {**base, "unit_of_measurement": "c/kWh", "friendly_name":
+                         "Energy Manager feed-in price", "icon": "mdi:cash-plus"})
+        if self.forecaster.last_fetch:
+            summary = self.forecaster.summary()
+            await self._pub("sensor.energy_manager_solar_forecast_today",
+                            summary["today"]["total"],
+                            {**base, "unit_of_measurement": "kWh", "friendly_name":
+                             "Energy Manager solar forecast today", "icon": "mdi:weather-sunny",
+                             "remaining": summary["remaining_today"]["total"],
+                             **{f"{k}_kwh": v for k, v in summary["today"].items() if k != "total"}})
+            await self._pub("sensor.energy_manager_solar_forecast_tomorrow",
+                            summary["tomorrow"]["total"],
+                            {**base, "unit_of_measurement": "kWh", "friendly_name":
+                             "Energy Manager solar forecast tomorrow",
+                             "icon": "mdi:weather-sunny-alert"})
+
+    # ------------------------------------------------------------------ loops
+    async def control_loop(self) -> None:
+        await self.ha.connected.wait()
+        await self.engine.seed_runtimes()
+        while True:
+            try:
+                if self.ha.connected.is_set():
+                    await self.cycle()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Control cycle failed")
+            await asyncio.sleep(float(self.settings.data["site"].get("cycle_s", 10)))
+
+    async def slow_loop(self) -> None:
+        await self.ha.connected.wait()
+        last_learn = None
+        last_baseline = None
+        n = 0
+        while True:
+            try:
+                await self.forecaster.refresh()
+                today = datetime.now(self.engine.tz).date()
+                if last_learn != today:
+                    await self.forecaster.learn()
+                    last_learn = today
+                if last_baseline != today:
+                    await self.planner.refresh_baseline()
+                    last_baseline = today
+                self.planner.build()
+                n += 1
+                self.engine.save_state()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Forecast/plan refresh failed")
+            await asyncio.sleep(900)
+
+
+async def run() -> None:
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    _LOGGER.info("Energy Manager %s starting", __version__)
+    state = AppState()
+    await state.ha.start()
+    app = build_app(state)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", PORT).start()
+    _LOGGER.info("UI on port %s; %s mode", PORT, "shadow" if state.settings.shadow else "LIVE")
+    tasks = [asyncio.create_task(state.control_loop()), asyncio.create_task(state.slow_loop())]
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:
+            pass
+    await stop.wait()
+    for task in tasks:
+        task.cancel()
+    state.engine.save_state()
+    await runner.cleanup()
+    await state.ha.stop()
+
+
+def main() -> None:
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

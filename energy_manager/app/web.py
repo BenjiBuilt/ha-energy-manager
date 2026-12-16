@@ -1,0 +1,345 @@
+"""HTTP API and static UI, served through Home Assistant ingress."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import os
+import time
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from aiohttp import web
+
+from . import __version__
+from .history import PERIODS
+from .settings import DEFAULTS
+
+_LOGGER = logging.getLogger(__name__)
+STATIC = os.path.join(os.path.dirname(__file__), "..", "web")
+INGRESS_PROXY = ipaddress.ip_address("172.30.32.2")
+MODES = {"auto", "on", "off", "boost"}
+CAR_MODES = {"off", "solar", "solar_min", "fast"}
+
+
+def _user(request: web.Request) -> str | None:
+    return (request.headers.get("X-Remote-User-Display-Name")
+            or request.headers.get("X-Remote-User-Name"))
+
+
+@web.middleware
+async def guard(request: web.Request, handler):
+    """Only HA's ingress proxy may talk to the app (unless running in dev)."""
+    if os.environ.get("SUPERVISOR_TOKEN"):
+        peer = request.remote or ""
+        try:
+            ok = ipaddress.ip_address(peer) == INGRESS_PROXY
+        except ValueError:
+            ok = False
+        if not ok:
+            return web.Response(status=403, text="Open Energy Manager from the Home Assistant sidebar.")
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.exception("API error on %s", request.path)
+        return web.json_response({"error": str(err)}, status=500)
+
+
+class Api:
+    def __init__(self, app_state):
+        self.s = app_state
+        self._cache: dict[str, tuple[float, Any]] = {}
+
+    async def _cached(self, key: str, ttl: float, factory):
+        hit = self._cache.get(key)
+        if hit and time.monotonic() - hit[0] < ttl:
+            return hit[1]
+        value = await factory()
+        self._cache[key] = (time.monotonic(), value)
+        if len(self._cache) > 64:
+            oldest = sorted(self._cache.items(), key=lambda kv: kv[1][0])[:16]
+            for k, _ in oldest:
+                self._cache.pop(k, None)
+        return value
+
+    # ------------------------------------------------------------------ live
+    async def live(self, request: web.Request) -> web.Response:
+        s = self.s
+        ha, cfg = s.ha, s.settings.data
+        now = datetime.now(s.engine.tz)
+        tariff = s.tariff()
+        solar = []
+        for array in cfg["solar"]:
+            solar.append({"id": array["id"], "name": array["name"], "colour": array.get("colour"),
+                          "w": ha.power_w(array.get("power")), "kwp": array.get("kwp")})
+        devices = [{"id": d["id"], "name": d["name"], "icon": d.get("icon"),
+                    "w": ha.power_w(d.get("power"))} for d in cfg["devices"]]
+        grid = s.engine.snapshot.get("grid_w")
+        solar_w = sum(a["w"] or 0 for a in solar)
+        house_w = None if grid is None else max(solar_w + grid, 0)
+        status = s.engine.status()
+        next_change = None
+        slot0 = now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 30)
+        for minutes in range(30, 24 * 60 + 30, 30):
+            t = slot0 + timedelta(minutes=minutes)
+            if tariff.import_c(t) != tariff.import_c(now):
+                next_change = {"t": t.replace(second=0, microsecond=0).isoformat(),
+                               "import_c": tariff.import_c(t), "band": tariff.band_name(t)}
+                break
+        return web.json_response({
+            "version": __version__,
+            "time": now.isoformat(timespec="seconds"),
+            "connected": ha.connected.is_set(),
+            "shadow": s.settings.shadow,
+            "user": _user(request),
+            "solar": solar, "solar_w": solar_w, "grid_w": grid, "house_w": house_w,
+            "devices": devices,
+            "engine": status,
+            "tariff": {"import_c": tariff.import_c(now), "export_c": tariff.export_c(now),
+                       "band": tariff.band_name(now), "next": next_change,
+                       "plan": (tariff.plan_for(now.date()).name
+                                if tariff.plan_for(now.date()) else None)},
+            "forecast": s.forecaster.summary() if s.forecaster.last_fetch else None,
+            "sun": {"elevation": ha.attr("sun.sun", "elevation"),
+                    "state": ha.state("sun.sun")},
+            "battery": cfg["battery"] if cfg["battery"].get("enabled") else None,
+        })
+
+    # --------------------------------------------------------------- history
+    async def history(self, request: web.Request) -> web.Response:
+        period = request.query.get("period", "day")
+        if period not in PERIODS:
+            raise web.HTTPBadRequest(text="bad period")
+        raw = request.query.get("date")
+        anchor = date.fromisoformat(raw) if raw else datetime.now(self.s.engine.tz).date()
+        today = datetime.now(self.s.engine.tz).date()
+        ttl = 60 if anchor >= today - timedelta(days=1) or period != "day" else 3600
+        data = await self._cached(f"h:{period}:{anchor}", ttl,
+                                  lambda: self.s.history.period(period, anchor))
+        if period == "day" and anchor == today:
+            data = dict(data)
+            data["forecast_hours"] = self.s.forecaster.hourly(
+                datetime(today.year, today.month, today.day, tzinfo=self.s.engine.tz),
+                datetime(today.year, today.month, today.day, tzinfo=self.s.engine.tz)
+                + timedelta(days=1))
+        return web.json_response(data)
+
+    async def power(self, request: web.Request) -> web.Response:
+        """5-minute power curves for a day (solar per array, grid, house, loads)."""
+        raw = request.query.get("date")
+        tz = self.s.engine.tz
+        day = date.fromisoformat(raw) if raw else datetime.now(tz).date()
+        start = datetime(day.year, day.month, day.day, tzinfo=tz)
+        end = min(start + timedelta(days=1), datetime.now(tz) + timedelta(minutes=5))
+        cfg = self.s.settings.data
+        ids = {cfg["site"]["grid_power"]: "grid"}
+        for a in cfg["solar"]:
+            if a.get("power"):
+                ids[a["power"]] = "solar:" + a["id"]
+        for d in cfg["devices"]:
+            if d.get("power"):
+                ids[d["power"]] = "dev:" + d["id"]
+        for l in cfg["loads"]:
+            if l.get("power_sensor"):
+                ids[l["power_sensor"]] = "dev:" + l["id"]
+
+        async def fetch():
+            stats = await self.s.ha.statistics(list(ids), start, end, "5minute", ["mean"])
+            out: dict[str, list] = {}
+            for stat_id, rows in stats.items():
+                key = ids.get(stat_id)
+                if not key:
+                    continue
+                out[key] = [[r["start"], None if r.get("mean") is None else round(r["mean"])]
+                            for r in rows]
+            return {"date": day.isoformat(), "series": out,
+                    "names": {**{"solar:" + a["id"]: a["name"] for a in cfg["solar"]},
+                              **{"dev:" + d["id"]: d["name"] for d in cfg["devices"] + cfg["loads"]}},
+                    "colours": {"solar:" + a["id"]: a.get("colour") for a in cfg["solar"]}}
+        ttl = 120 if day == datetime.now(tz).date() else 3600
+        return web.json_response(await self._cached(f"p:{day}", ttl, fetch))
+
+    async def timeline(self, request: web.Request) -> web.Response:
+        """On-periods per load for a day: what really happened vs what the app decided."""
+        from .ha import parse_ts
+        tz = self.s.engine.tz
+        raw = request.query.get("date")
+        day = date.fromisoformat(raw) if raw else datetime.now(tz).date()
+        start = datetime(day.year, day.month, day.day, tzinfo=tz)
+        end = min(start + timedelta(days=1), datetime.now(tz))
+        loads = self.s.settings.data["loads"]
+        switches = [l["switch"] for l in loads if l.get("switch")]
+
+        def spans(changes: list[tuple[datetime, bool]], initial: bool) -> list[list[str]]:
+            out, on_since = [], (start if initial else None)
+            for when, on in sorted(changes, key=lambda c: c[0]):
+                when = max(min(when, end), start)
+                if on and on_since is None:
+                    on_since = when
+                elif not on and on_since is not None:
+                    if when > on_since:
+                        out.append([on_since.isoformat(), when.isoformat()])
+                    on_since = None
+            if on_since is not None and end > on_since:
+                out.append([on_since.isoformat(), end.isoformat()])
+            return out
+
+        async def fetch():
+            hist = await self.s.ha.history(switches, start, end) if switches else {}
+            path = os.path.join(self.s.engine.log_dir, f"{day.isoformat()}.jsonl")
+            entries = []
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as fh:
+                    entries = [json.loads(line) for line in fh if line.strip()]
+            rows = []
+            for load in loads:
+                changes, initial = [], False
+                for i, row in enumerate(hist.get(load.get("switch") or "", [])):
+                    stamp = row.get("lu") or row.get("lc") or row.get("last_changed")
+                    when = (datetime.fromtimestamp(stamp, tz) if isinstance(stamp, (int, float))
+                            else parse_ts(stamp))
+                    on = (row.get("s") or row.get("state")) == "on"
+                    if when is None:
+                        continue
+                    if i == 0 and when <= start:
+                        initial = on
+                        continue
+                    changes.append((when.astimezone(tz), on))
+                decided = [(datetime.fromisoformat(e["t"]), e["action"] == "on") for e in entries
+                           if e.get("load") == load["id"] and e.get("action") in ("on", "off")]
+                d_initial = bool(decided) and not decided[0][1]
+                rows.append({"id": load["id"], "name": load["name"],
+                             "actual": spans(changes, initial),
+                             "decided": spans(decided, d_initial)})
+            return {"date": day.isoformat(), "start": start.isoformat(),
+                    "end": (start + timedelta(days=1)).isoformat(), "rows": rows}
+        ttl = 30 if day == datetime.now(tz).date() else 3600
+        return web.json_response(await self._cached(f"tl:{day}", ttl, fetch))
+
+    async def plan(self, request: web.Request) -> web.Response:
+        return web.json_response(self.s.planner.plan or self.s.planner.build())
+
+    async def log(self, request: web.Request) -> web.Response:
+        raw = request.query.get("date")
+        tz = self.s.engine.tz
+        if raw and raw != datetime.now(tz).date().isoformat():
+            path = os.path.join(self.s.engine.log_dir, f"{date.fromisoformat(raw)}.jsonl")
+            rows = []
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as fh:
+                    rows = [json.loads(line) for line in fh if line.strip()]
+        else:
+            rows = list(self.s.engine.log)
+        load = request.query.get("load")
+        if load:
+            rows = [r for r in rows if r.get("load") == load]
+        return web.json_response({"rows": rows[-2000:][::-1]})
+
+    async def shadow_report(self, request: web.Request) -> web.Response:
+        eng = self.s.engine
+        days = list(eng.days[-30:])
+        if eng.today:
+            from dataclasses import asdict
+            days.append(asdict(eng.today))
+        return web.json_response({"days": days[::-1]})
+
+    # -------------------------------------------------------------- commands
+    async def set_mode(self, request: web.Request) -> web.Response:
+        load_id = request.match_info["load"]
+        body = await request.json()
+        mode = body.get("mode")
+        allowed = CAR_MODES if load_id == "car" else MODES
+        if mode not in allowed:
+            raise web.HTTPBadRequest(text="bad mode")
+        self.s.engine.set_mode(load_id, mode, _user(request))
+        await self.s.cycle()
+        return web.json_response(self.s.engine.status())
+
+    async def set_shadow(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        enabled = bool(body.get("enabled"))
+        self.s.settings.update({"shadow_mode": enabled})
+        eng = self.s.engine
+        now = datetime.now(eng.tz)
+        if not enabled:
+            # Going live: start from what the switches are doing now
+            for st in eng.loads.values():
+                if st.actual_on is not None:
+                    st.virtual_on = st.actual_on
+        eng.record(now, "app", "shadow" if enabled else "live",
+                   "Shadow mode on: watching only" if enabled
+                   else "Live: Energy Manager now controls the loads", None, _user(request))
+        return web.json_response({"shadow": enabled})
+
+    async def get_settings(self, request: web.Request) -> web.Response:
+        return web.json_response({"settings": self.s.settings.data, "defaults": DEFAULTS})
+
+    async def put_settings(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        section, value = body.get("section"), body.get("value")
+        if section not in DEFAULTS or section in ("version", "shadow_mode"):
+            raise web.HTTPBadRequest(text="unknown section")
+        if section == "energy_plans":
+            from .tariff import Tariff
+            Tariff(value)  # raises if malformed
+        self.s.settings.data[section] = value
+        self.s.settings.save()
+        self._cache.clear()
+        self.s.engine.record(datetime.now(self.s.engine.tz), "app", "settings",
+                             f"Settings changed: {section}", None, _user(request))
+        await self.s.resubscribe()
+        self.s.planner.build()
+        return web.json_response({"ok": True, "settings": self.s.settings.data})
+
+    async def entities(self, request: web.Request) -> web.Response:
+        domains = set(filter(None, request.query.get("domain", "").split(",")))
+        out = []
+        for entity_id, st in self.s.ha.states.items():
+            if domains and entity_id.split(".")[0] not in domains:
+                continue
+            attrs = st.get("attributes", {})
+            out.append({"id": entity_id, "name": attrs.get("friendly_name", entity_id),
+                        "state": st.get("state"), "unit": attrs.get("unit_of_measurement"),
+                        "device_class": attrs.get("device_class")})
+        out.sort(key=lambda e: e["id"])
+        return web.json_response(out)
+
+    async def forecast_entries(self, request: web.Request) -> web.Response:
+        try:
+            raw = await self.s.ha.solar_forecast()
+            entries = await self.s.ha.command({"type": "config_entries/get"})
+        except Exception as err:  # noqa: BLE001
+            return web.json_response({"error": str(err)}, status=502)
+        titles = {e["entry_id"]: f"{e.get('title')} ({e.get('domain')})" for e in entries}
+        return web.json_response([{"id": k, "title": titles.get(k, k)} for k in raw])
+
+
+def build_app(app_state) -> web.Application:
+    api = Api(app_state)
+    app = web.Application(middlewares=[guard])
+    r = app.router
+    r.add_get("/api/live", api.live)
+    r.add_get("/api/history", api.history)
+    r.add_get("/api/power", api.power)
+    r.add_get("/api/plan", api.plan)
+    r.add_get("/api/timeline", api.timeline)
+    r.add_get("/api/log", api.log)
+    r.add_get("/api/shadow", api.shadow_report)
+    r.add_post("/api/shadow", api.set_shadow)
+    r.add_post("/api/loads/{load}/mode", api.set_mode)
+    r.add_get("/api/settings", api.get_settings)
+    r.add_post("/api/settings", api.put_settings)
+    r.add_get("/api/entities", api.entities)
+    r.add_get("/api/forecast-entries", api.forecast_entries)
+
+    async def index(request: web.Request) -> web.FileResponse:
+        resp = web.FileResponse(os.path.join(STATIC, "index.html"))
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    r.add_get("/", index)
+    r.add_static("/static/", STATIC, append_version=False)
+    return app

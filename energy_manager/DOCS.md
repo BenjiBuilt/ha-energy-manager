@@ -1,0 +1,64 @@
+# Energy Manager
+
+Energy Manager runs your flexible loads (hot water, pool pump and, once a smart charger is connected, the car) on spare solar, and makes sure each one still gets its daily minimum from the cheapest grid energy when the sun doesn't cooperate. It also replaces the Energy dashboard with a more detailed one.
+
+The decisions are plain rules you can read and change. Every decision is logged with the reason for it.
+
+## First start: shadow mode
+
+The app starts in **shadow mode**. It watches the house and decides what it *would* do, but switches nothing. Your existing automations keep running the hot water and pool. The **Shadow report** tab compares, day by day, what your automations did with what Energy Manager would have done, including the grid energy and cost difference.
+
+When you're happy:
+
+1. Turn off the old automations (HWS solar control and Pool pump solar control) so two systems don't fight over the same switches.
+2. On the Shadow report tab choose **Go live** and confirm.
+
+You can go back to shadow mode at any time from the same tab.
+
+## How a load is decided
+
+Every 10 seconds the app works out *spare solar for managed loads*: what's being exported, plus what the managed loads are drawing now. It then, in priority order:
+
+1. Applies manual modes: **On**, **Off** and **Boost** (on for a set time, then back to Auto).
+2. Keeps each load inside its allowed hours.
+3. Applies the **guarantee**: if a load won't reach its daily minimum by its deadline, it runs from the grid as late as possible. The hot water also has a **noon check**: if it's behind and not enough solar is forecast for the afternoon, it starts at noon.
+4. Hands spare solar to loads by priority. A load starts when spare solar is above its start threshold, both now and on the 2-minute average, for its hold time, and the sun is high enough.
+5. Sheds loads, lowest priority first, when the house would import more than the limit for the stop hold time. Minimum on and off times stop short cycling.
+
+If the grid meter goes quiet the app makes no new starts until it's back. If Home Assistant is unreachable nothing is switched.
+
+### Hot water without a meter
+
+The element has no power meter yet. When the relay turns on and the grid barely moves, or the grid drops by 3 kW with the relay still on, the app concludes the thermostat has opened (tank hot) and stops counting the element's 3.7 kW against spare solar. When a power sensor is fitted, add it in Settings → Loads and the app uses it instead.
+
+## Pages
+
+- **Now**: power flow, managed loads with their reasons and mode controls, car, solar forecast.
+- **Today**: today's KPIs, power curve, grid, energy by hour, solar by array against forecast, when the loads ran, where the energy went and what it cost. Use the arrows to look at earlier days.
+- **History**: day, week, month and year, compared with the previous period.
+- **Plan**: the next 48 hours of corrected solar forecast against typical home use and price, and when each load is expected to run and what it should cost.
+- **Shadow report** and **Decision log**.
+- **Settings**: devices, rules, car, solar arrays and forecasts, monitored devices, energy plans and (later) the battery.
+
+## Energy plans
+
+Prices come from the plans in Settings → Energy plan. Each plan applies from its start date, so changing retailer doesn't rewrite history. Bands are checked top to bottom; the first that matches the time and day sets the price. Wholesale plans (e.g. Amber) read a live price sensor.
+
+## Forecasts
+
+The app reads the forecasts already in Home Assistant's Energy settings (Solcast for the house, Forecast.Solar for each shed string). It keeps a copy of each day's forecast and compares it with what each array actually produced, then corrects future forecasts hour by hour.
+
+## Sensors it publishes
+
+- `sensor.energy_manager_spare_solar`
+- `sensor.energy_manager_status` (shadow or live)
+- `sensor.energy_manager_hot_water`, `sensor.energy_manager_pool` (state plus reason, decision and run time)
+- `sensor.energy_manager_car`
+- `sensor.energy_manager_import_price`, `sensor.energy_manager_export_price`
+- `sensor.energy_manager_solar_forecast_today`, `sensor.energy_manager_solar_forecast_tomorrow`
+
+These are published through the API, so they disappear after a Home Assistant restart until the app's next update a few seconds later.
+
+## Who can use it
+
+The sidebar panel is visible to every Home Assistant user, not only admins, so everyone in the house can boost the hot water or switch a load off. Changes are logged with the user's name.

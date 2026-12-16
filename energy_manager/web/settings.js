@@ -1,0 +1,308 @@
+/* Energy Manager — Settings pages, generated from field lists. */
+"use strict";
+
+(() => {
+const EM = window.EM;
+const { $, esc, api } = EM;
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+// field: [path, label, type, hint, extra]
+// types: text, num, time, bool, entity:<domains>, select:<a|b|c>, date
+const SITE = [
+  ["name", "Site name", "text"],
+  ["grid_power", "Grid power sensor", "entity:sensor", "Positive = buying from the grid (flip below if yours is the other way)"],
+  ["grid_import_positive", "Grid sensor is positive when importing", "bool"],
+  ["grid_import_energy", "Grid import energy (kWh total)", "entity:sensor"],
+  ["grid_export_energy", "Grid export energy (kWh total)", "entity:sensor"],
+  ["house_power", "Home consumption power", "entity:sensor", "Used to learn your typical load for the plan"],
+  ["import_limit_w", "Allowed import before shedding (W)", "num", "Loads are stopped, lowest priority first, when importing more than this"],
+  ["stale_after_s", "Treat grid data as stale after (s)", "num", "No new starts while the meter is silent"],
+  ["cycle_s", "Decision interval (s)", "num"],
+];
+
+const LOAD = [
+  ["name", "Name", "text"],
+  ["switch", "Switch", "entity:switch,input_boolean"],
+  ["power_sensor", "Power sensor (optional)", "entity:sensor", "Add the hot water energy monitor here when it's fitted"],
+  ["energy_sensor", "Energy sensor (optional)", "entity:sensor"],
+  ["rated_power_w", "Power when running (W)", "num", "Used when there's no power sensor"],
+  ["priority", "Priority", "num", "1 = served first. Lower priority loads are shed first"],
+  ["start_spare_w", "Start when spare solar reaches (W)", "num"],
+  ["start_hold_s", "…held for (s)", "num"],
+  ["start_until", "No solar starts after", "time"],
+  ["min_sun_elevation", "Sun at least (°)", "num", "Leave blank to ignore"],
+  ["stop_import_w", "Stop when importing more than (W)", "num"],
+  ["stop_hold_s", "…held for (s)", "num"],
+  ["min_on_s", "Minimum on time (s)", "num"],
+  ["min_off_s", "Minimum off time (s)", "num"],
+  ["allowed_start", "Allowed from", "time"],
+  ["allowed_end", "Allowed until", "time", "Always off outside these hours"],
+  ["daily_min_h", "Daily minimum run (h)", "num", "0 = no guarantee"],
+  ["deadline", "Minimum done by", "time", "If solar won't make it, the grid tops it up as late as possible"],
+  ["noon_check.enabled", "Noon check", "bool"],
+  ["noon_check.time", "Noon check time", "time"],
+  ["noon_check.progress_h", "Run now if less than (h) done", "num"],
+  ["noon_check.forecast_remaining_kwh", "…or less solar left than (kWh)", "num"],
+  ["boost_minutes", "Boost length (min)", "num"],
+  ["infer_thermostat", "Detect a hot tank from the grid meter", "bool", "Only used without a power sensor"],
+  ["allow_offpeak_preheat", "Allow off-peak pre-heat", "bool", "Plan suggests it; the engine doesn't act on it yet"],
+];
+
+const CAR = [
+  ["enabled", "Watch the car", "bool"],
+  ["name", "Name", "text"],
+  ["battery", "Battery level", "entity:sensor"],
+  ["range", "Range", "entity:sensor"],
+  ["plugged", "Charge cable", "entity:binary_sensor"],
+  ["location", "Location", "entity:device_tracker"],
+  ["charging_power", "Car's charging power", "entity:sensor"],
+  ["charge_limit", "Charge limit", "entity:number"],
+  ["capacity_kwh", "Battery size (kWh)", "num"],
+  ["min_soc", "Top up to at least (%)", "num", "At the off-peak rate, in “Solar + 8c top-up” mode"],
+  ["control", "Charger control", "select:none|ocpp", "“none” watches only. Choose OCPP once the Sigenergy charger is set up"],
+  ["charger_current", "Charger current (number entity)", "entity:number", "From the OCPP integration"],
+  ["charger_switch", "Charger on/off (switch)", "entity:switch"],
+  ["charger_power", "Charger power sensor", "entity:sensor"],
+  ["min_a", "Minimum current (A)", "num"],
+  ["max_a", "Maximum current (A)", "num"],
+  ["phases", "Phases", "num"],
+  ["voltage", "Voltage (V)", "num"],
+  ["pause_after_s", "Pause after below minimum for (s)", "num"],
+  ["current_step_s", "Change current at most every (s)", "num"],
+];
+
+const SOLAR = [
+  ["name", "Name", "text"],
+  ["power", "Power sensor", "entity:sensor"],
+  ["energy", "Energy sensor (total)", "entity:sensor"],
+  ["kwp", "Panels (kWp)", "num"],
+  ["inverter_kw", "Inverter (kW)", "num"],
+];
+
+const DEVICE = [
+  ["name", "Name", "text"],
+  ["power", "Power sensor", "entity:sensor"],
+  ["energy", "Energy sensor (optional)", "entity:sensor"],
+  ["icon", "Icon", "select:server|ac|plug|car|water|pool|other"],
+];
+
+const BATTERY = [
+  ["enabled", "Battery installed", "bool"],
+  ["brand", "Brand", "select:none|sungrow|sigenergy"],
+  ["soc", "State of charge", "entity:sensor"],
+  ["power", "Battery power", "entity:sensor"],
+  ["capacity_kwh", "Usable capacity (kWh)", "num"],
+  ["priority_soc", "Charge to this % before loads get solar", "num"],
+  ["buffer_soc", "Above this %, loads come first", "num"],
+  ["reserve_soc", "Keep for blackouts (%)", "num"],
+  ["hold_for_car", "Don't empty the battery into the car", "bool"],
+  ["grid_charge", "Allow cheap grid charging", "bool"],
+  ["night_export", "Allow evening export when it pays", "bool"],
+  ["export_min_c", "…only when feed-in is at least (c/kWh)", "num"],
+];
+
+const get = (o, path) => path.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o);
+const set = (o, path, v) => { const ks = path.split("."); const last = ks.pop(); const t = ks.reduce((a, k) => (a[k] = a[k] || {}), o); t[last] = v; };
+
+let entityCache = null;
+async function entities() {
+  if (!entityCache) entityCache = await api("api/entities");
+  return entityCache;
+}
+
+function fieldHtml(prefix, f, obj) {
+  const [path, label, type, hint] = f;
+  const id = `${prefix}__${path}`;
+  const v = get(obj, path);
+  const hintHtml = hint ? `<div class="hint">${esc(hint)}</div>` : "";
+  if (type === "bool") return `<div class="field check"><label><input type="checkbox" id="${id}" data-path="${path}" data-type="bool" ${v ? "checked" : ""}> ${esc(label)}</label>${hintHtml}</div>`;
+  if (type.startsWith("select:")) {
+    const opts = type.slice(7).split("|");
+    return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" data-path="${path}" data-type="text">${opts.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>${hintHtml}</div>`;
+  }
+  const inputType = type === "num" ? "number" : type === "time" ? "time" : type === "date" ? "date" : "text";
+  const list = type.startsWith("entity:") ? `list="dl-${type.slice(7).replace(/,/g, "-")}"` : "";
+  return `<div class="field"><label for="${id}">${esc(label)}</label><input id="${id}" type="${inputType}" ${type === "num" ? 'step="any"' : ""} data-path="${path}" data-type="${type === "num" ? "num" : "text"}" value="${esc(v ?? "")}" ${list} ${type.startsWith("entity:") ? 'placeholder="sensor.…" autocomplete="off"' : ""}>${hintHtml}</div>`;
+}
+
+function readForm(root, base) {
+  const out = JSON.parse(JSON.stringify(base));
+  root.querySelectorAll("[data-path]").forEach((el) => {
+    let v;
+    if (el.dataset.type === "bool") v = el.checked;
+    else if (el.dataset.type === "num") v = el.value === "" ? null : Number(el.value);
+    else v = el.value === "" ? null : el.value;
+    set(out, el.dataset.path, v);
+  });
+  return out;
+}
+
+async function datalists(fields) {
+  const want = new Set(fields.map((f) => f[2]).filter((t) => t.startsWith("entity:")).map((t) => t.slice(7)));
+  const all = await entities();
+  return [...want].map((doms) => {
+    const ds = doms.split(",");
+    return `<datalist id="dl-${doms.replace(/,/g, "-")}">${all.filter((e) => ds.includes(e.id.split(".")[0])).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}${e.unit ? " (" + esc(e.unit) + ")" : ""}</option>`).join("")}</datalist>`;
+  }).join("");
+}
+
+async function save(section, value, statusEl) {
+  try {
+    const res = await api("api/settings", { section, value });
+    EM.state.settings = res.settings;
+    statusEl.textContent = `Saved ${new Date().toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" })}`;
+    EM.toast("Settings saved");
+  } catch (err) {
+    statusEl.textContent = `Not saved: ${err.message}`;
+  }
+}
+
+const TABS = { general: "General", loads: "Loads", car: "Car", solar: "Solar & forecast", devices: "Monitored devices", plans: "Energy plan", battery: "Battery" };
+
+EM.pages.settings = {
+  async render(main) {
+    const tab = EM.state.setTab || "general";
+    const s = EM.state.settings;
+    main.innerHTML = `<div class="settings-nav seg">${Object.entries(TABS).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${v}</button>`).join("")}</div><div id="set-body"></div>`;
+    main.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { EM.state.setTab = b.dataset.tab; EM.rerender(true); }));
+    const body = $("#set-body");
+    const bar = (id) => `<div class="save-bar"><span class="status" id="${id}-status"></span><button class="btn primary" id="${id}-save">Save</button></div>`;
+
+    if (tab === "general") {
+      body.innerHTML = `<div class="card"><div class="card-head"><h2>Site</h2></div><div class="form" id="f-site">${SITE.map((f) => fieldHtml("site", f, s.site)).join("")}</div>${await datalists(SITE)}${bar("site")}</div>
+        <div class="card" style="margin-top:16px"><div class="card-head"><h2>Appearance</h2></div><div class="form"><div class="field"><label>Theme</label><select id="theme">${["auto", "light", "dark"].map((t) => `<option ${t === (s.ui?.theme || "auto") ? "selected" : ""}>${t}</option>`).join("")}</select></div></div></div>`;
+      $("#site-save").onclick = () => save("site", readForm($("#f-site"), s.site), $("#site-status"));
+      $("#theme").onchange = async (e) => { await save("ui", { ...(s.ui || {}), theme: e.target.value }, { textContent: "" }); EM.applyTheme(); };
+    }
+
+    if (tab === "loads") {
+      const sorted = [...s.loads].sort((a, b) => a.priority - b.priority);
+      body.innerHTML = sorted.map((l) => `<div class="card" style="margin-bottom:16px"><div class="card-head"><div class="load-ico">${EM.iconFor(l.icon)}</div><h2>${esc(l.name)}</h2><span class="sub">${esc(l.switch || "")}</span></div>
+        <div class="form" data-load="${esc(l.id)}">${LOAD.map((f) => fieldHtml(l.id, f, l)).join("")}</div></div>`).join("") +
+        `${await datalists(LOAD)}<div class="card">${bar("loads")}<div class="small muted">New loads (e.g. a second hot water system or a pool heater) can be added in a later version; tell Claude what you want switched.</div></div>`;
+      $("#loads-save").onclick = () => {
+        const loads = s.loads.map((l) => readForm(body.querySelector(`[data-load="${l.id}"]`), l));
+        save("loads", loads, $("#loads-status"));
+      };
+    }
+
+    if (tab === "car") {
+      body.innerHTML = `<div class="card"><div class="card-head"><h2>Car and charger</h2></div><div class="form" id="f-car">${CAR.map((f) => fieldHtml("car", f, s.car)).join("")}</div>${await datalists(CAR)}${bar("car")}
+        <div class="small muted">Until a charger is connected, Energy Manager only watches the car and shows what it would have done.</div></div>`;
+      $("#car-save").onclick = () => save("car", readForm($("#f-car"), s.car), $("#car-status"));
+    }
+
+    if (tab === "solar") {
+      let fcEntries = [];
+      try { fcEntries = await api("api/forecast-entries"); } catch (_) {}
+      body.innerHTML = s.solar.map((a, i) => `<div class="card" style="margin-bottom:16px"><div class="card-head"><span style="width:12px;height:12px;border-radius:3px;background:${EM.solarColour(i)}"></span><h2>${esc(a.name)} array</h2></div>
+        <div class="form" data-array="${esc(a.id)}">${SOLAR.map((f) => fieldHtml(a.id, f, a)).join("")}</div>
+        <div class="section-title">Forecasts for this array</div>
+        <div class="form">${fcEntries.map((e) => `<div class="field check"><label><input type="checkbox" data-fc="${esc(a.id)}" value="${esc(e.id)}" ${a.forecast_entries.includes(e.id) ? "checked" : ""}> ${esc(e.title)}</label></div>`).join("") || `<div class="muted">No forecast integrations found in Home Assistant.</div>`}</div></div>`).join("") +
+        `${await datalists(SOLAR)}<div class="card"><div class="card-head"><h2>Forecast learning</h2></div><div class="form" id="f-fc">${[["learn", "Learn from actual output", "bool"], ["learn_days", "Days to learn from", "num"], ["min_factor", "Smallest correction", "num"], ["max_factor", "Largest correction", "num"]].map((f) => fieldHtml("fc", f, s.forecast)).join("")}</div>${bar("solar")}</div>`;
+      $("#solar-save").onclick = async () => {
+        const arrays = s.solar.map((a) => ({ ...readForm(body.querySelector(`[data-array="${a.id}"]`), a),
+          forecast_entries: EM.$$(`[data-fc="${a.id}"]`).filter((c) => c.checked).map((c) => c.value) }));
+        await save("solar", arrays, $("#solar-status"));
+        await save("forecast", readForm($("#f-fc"), s.forecast), $("#solar-status"));
+      };
+    }
+
+    if (tab === "devices") {
+      body.innerHTML = `<div class="card"><div class="card-head"><h2>Monitored devices</h2><span class="sub">Shown in the power flow and history, never switched</span></div>
+        <div id="dev-list">${s.devices.map((d, i) => `<div class="form" data-dev="${i}" style="padding:10px 0;border-bottom:1px solid var(--line)">${DEVICE.map((f) => fieldHtml("dev" + i, f, d)).join("")}<div class="field"><label>&nbsp;</label><button class="btn danger" data-del="${i}">Remove</button></div></div>`).join("")}</div>
+        <div style="margin-top:10px"><button class="btn" id="dev-add">Add device</button></div>${await datalists(DEVICE)}${bar("dev")}</div>`;
+      const collect = () => EM.$$("[data-dev]").map((el) => readForm(el, s.devices[+el.dataset.dev] || { id: "dev_" + Date.now() + el.dataset.dev }));
+      body.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => { const list = collect(); list.splice(+b.dataset.del, 1); await save("devices", list, $("#dev-status")); EM.rerender(true); }));
+      $("#dev-add").onclick = async () => { const list = collect(); list.push({ id: "dev_" + Date.now(), name: "New device", power: null, energy: null, icon: "plug" }); await save("devices", list, $("#dev-status")); EM.rerender(true); };
+      $("#dev-save").onclick = () => save("devices", collect(), $("#dev-status"));
+    }
+
+    if (tab === "battery") {
+      body.innerHTML = `<div class="banner"><div><div class="b-title">Ready for a battery</div><div class="b-body">Sungrow PowerHarbour and Sigenergy are supported in the settings now. Battery control arrives with the battery: until then these settings are stored but not used.</div></div></div>
+        <div class="card"><div class="form" id="f-bat">${BATTERY.map((f) => fieldHtml("bat", f, s.battery)).join("")}</div>${await datalists(BATTERY)}${bar("bat")}</div>`;
+      $("#bat-save").onclick = () => save("battery", readForm($("#f-bat"), s.battery), $("#bat-status"));
+    }
+
+    if (tab === "plans") renderPlans(body, s);
+  },
+};
+
+// ---------------------------------------------------------------- energy plans
+function bandRow(b, pi, bi, kind) {
+  const days = b.days || [];
+  return `<div class="band-row" data-band="${pi}:${kind}:${bi}">
+    <div class="field"><label>Name</label><input data-k="name" value="${esc(b.name)}"></div>
+    <div class="field"><label>c/kWh</label><input data-k="c_kwh" type="number" step="any" value="${b.c_kwh}"></div>
+    <div class="field"><label>From</label><input data-k="start" type="time" value="${esc(b.start)}"></div>
+    <div class="field"><label>Until</label><input data-k="end" type="text" placeholder="24:00" value="${esc(b.end)}"></div>
+    <div class="field"><label>Days</label><div class="seg" data-k="days">${DAYS.map((d, i) => `<button type="button" data-day="${i}" class="${!days.length || days.includes(i) ? "on" : ""}" aria-pressed="${!days.length || days.includes(i)}">${d[0]}${d[1]}</button>`).join("")}</div></div>
+    <div class="field"><label>&nbsp;</label><button class="icon-btn" data-delband="${pi}:${kind}:${bi}" title="Remove">✕</button></div>
+  </div>`;
+}
+
+function renderPlans(body, s) {
+  const plans = JSON.parse(JSON.stringify(s.energy_plans));
+  const draw = () => {
+    body.innerHTML = `<div class="banner"><div><div class="b-title">How prices are worked out</div><div class="b-body">Each plan applies from its start date, so history keeps the price you paid at the time. Within a plan, the first band that matches the time and day wins: put specific bands (peak, off-peak) above a catch-all. All prices include GST.</div></div></div>` +
+      plans.map((p, pi) => `<div class="card" style="margin-bottom:16px" data-plan="${pi}">
+        <div class="card-head"><h2>${esc(p.name)}</h2><span class="sub">from ${esc(p.start)}</span><span class="spacer"></span>${plans.length > 1 ? `<button class="btn danger" data-delplan="${pi}">Remove plan</button>` : ""}</div>
+        <div class="form">
+          <div class="field"><label>Plan name</label><input data-pk="name" value="${esc(p.name)}"></div>
+          <div class="field"><label>Starts</label><input data-pk="start" type="date" value="${esc(p.start)}"></div>
+          <div class="field"><label>Type</label><select data-pk="type">${[["flat", "Single rate"], ["tou", "Time of use"], ["wholesale", "Wholesale (live price)"]].map(([k, v]) => `<option value="${k}" ${p.type === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+          <div class="field"><label>Daily supply (c/day)</label><input data-pk="supply_c_day" type="number" step="any" value="${p.supply_c_day}"></div>
+          <div class="field"><label>Feed-in (c/kWh)</label><input data-pk="feed_in_c_kwh" type="number" step="any" value="${p.feed_in_c_kwh ?? 0}"></div>
+          <div class="field"><label>Demand charge (c/kW, optional)</label><input data-pk="demand_c_kw" type="number" step="any" value="${p.demand_c_kw ?? ""}"></div>
+          ${p.type === "wholesale" ? `<div class="field"><label>Live import price sensor</label><input data-pk="import_price_entity" value="${esc(p.import_price_entity || "")}" placeholder="sensor.…"></div>
+            <div class="field"><label>Live feed-in price sensor</label><input data-pk="export_price_entity" value="${esc(p.export_price_entity || "")}" placeholder="sensor.…"></div>
+            <div class="field"><label>Sensor unit</label><select data-pk="price_unit"><option value="c_kwh" ${p.price_unit !== "aud_kwh" ? "selected" : ""}>c/kWh</option><option value="aud_kwh" ${p.price_unit === "aud_kwh" ? "selected" : ""}>$/kWh</option></select></div>` : ""}
+        </div>
+        <div class="section-title">Import prices${p.type === "wholesale" ? " (used when the live price is missing)" : ""}</div>
+        ${(p.bands || []).map((b, bi) => bandRow(b, pi, bi, "bands")).join("")}
+        <button class="btn" data-addband="${pi}:bands">Add import band</button>
+        <div class="section-title">Feed-in bands (optional, override the flat feed-in)</div>
+        ${(p.feed_in_bands || []).map((b, bi) => bandRow(b, pi, bi, "feed_in_bands")).join("")}
+        <button class="btn" data-addband="${pi}:feed_in_bands">Add feed-in band</button>
+      </div>`).join("") +
+      `<div class="card"><button class="btn" id="add-plan">Add a new plan (e.g. when you switch retailer)</button><div class="save-bar"><span class="status" id="plan-status"></span><button class="btn primary" id="plan-save">Save energy plans</button></div></div>`;
+
+    body.querySelectorAll("[data-k=days] button").forEach((b) => (b.onclick = () => b.classList.toggle("on")));
+    body.querySelectorAll("[data-addband]").forEach((b) => (b.onclick = () => {
+      collect(); const [pi, kind] = b.dataset.addband.split(":");
+      (plans[pi][kind] = plans[pi][kind] || []).unshift({ name: kind === "bands" ? "Peak" : "Feed-in", c_kwh: 0, start: "16:00", end: "21:00" });
+      draw();
+    }));
+    body.querySelectorAll("[data-delband]").forEach((b) => (b.onclick = () => { collect(); const [pi, kind, bi] = b.dataset.delband.split(":"); plans[pi][kind].splice(+bi, 1); draw(); }));
+    body.querySelectorAll("[data-delplan]").forEach((b) => (b.onclick = () => { collect(); plans.splice(+b.dataset.delplan, 1); draw(); }));
+    body.querySelectorAll("select[data-pk=type]").forEach((sel) => (sel.onchange = () => { collect(); draw(); }));
+    $("#add-plan").onclick = () => {
+      collect();
+      const last = plans[plans.length - 1];
+      plans.push({ ...JSON.parse(JSON.stringify(last)), name: "New plan", start: EM.today() });
+      draw();
+    };
+    $("#plan-save").onclick = () => { collect(); save("energy_plans", plans, $("#plan-status")); };
+  };
+  const collect = () => {
+    body.querySelectorAll("[data-plan]").forEach((card) => {
+      const p = plans[+card.dataset.plan];
+      card.querySelectorAll("[data-pk]").forEach((el) => {
+        const k = el.dataset.pk;
+        const numeric = ["supply_c_day", "feed_in_c_kwh", "demand_c_kw"].includes(k);
+        p[k] = numeric ? (el.value === "" ? (k === "demand_c_kw" ? null : 0) : Number(el.value)) : el.value || null;
+      });
+    });
+    body.querySelectorAll("[data-band]").forEach((row) => {
+      const [pi, kind, bi] = row.dataset.band.split(":");
+      const b = plans[pi][kind][bi];
+      row.querySelectorAll("input[data-k]").forEach((el) => { b[el.dataset.k] = el.dataset.k === "c_kwh" ? Number(el.value) : el.value; });
+      const on = EM.$$("[data-day]", row).filter((x) => x.classList.contains("on")).map((x) => +x.dataset.day);
+      b.days = on.length ? on : [0, 1, 2, 3, 4, 5, 6];
+      if (!b.end) b.end = "24:00";
+    });
+  };
+  draw();
+}
+})();

@@ -1,0 +1,239 @@
+"""Settings: every device, rule and price the app uses, stored as JSON in /data.
+
+Defaults reproduce Ben's current HA automations (hot water v3.3, pool pump),
+so the app starts out deciding the same way. Everything is editable in the UI.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+from typing import Any
+
+from .tariff import default_plans
+
+DEFAULTS: dict[str, Any] = {
+    "version": 1,
+    "shadow_mode": True,
+    "site": {
+        "name": "Home",
+        "grid_power": "sensor.smart_meter_63a_1_real_power",
+        "grid_import_positive": True,
+        "grid_import_energy": "sensor.smart_meter_63a_1_real_energy_consumed",
+        "grid_export_energy": "sensor.smart_meter_63a_1_real_energy_produced",
+        "house_energy": "sensor.house_energy_total",
+        "house_power": "sensor.house_load_total",
+        "import_limit_w": 300,
+        "stale_after_s": 60,
+        "cycle_s": 10,
+        "export_limit_w": 6000,
+    },
+    "solar": [
+        {
+            "id": "house",
+            "name": "House",
+            "power": "sensor.solarnet_power_photovoltaics",
+            "energy": "sensor.primo_6_0_1_1_total_energy",
+            "kwp": 7.7,
+            "inverter_kw": 6.0,
+            "forecast_entries": ["01KNG0JJVVN3QRZQD8SZFBN3ZF"],
+            "colour": "#f2a600",
+        },
+        {
+            "id": "shed",
+            "name": "Shed",
+            "power": "sensor.sg50rs_a22c1400095_mppt_total_power",
+            "energy": "sensor.sg50rs_a22c1400095_total_yield",
+            "kwp": 4.08,
+            "inverter_kw": 5.0,
+            "forecast_entries": ["01M9YJ7MHSW9YYSNY5XEHE187W", "01M9YJ7S9ZJS22N5QZYT3C328Z"],
+            "colour": "#ee7fac",
+        },
+    ],
+    # Devices that are monitored but not controlled (shown in the power flow and history).
+    "devices": [
+        {"id": "server", "name": "Server", "power": "sensor.server_power_monitor_power",
+         "energy": "sensor.server_power_monitor_energy", "icon": "server"},
+        {"id": "ac_down", "name": "Downstairs A/C", "power": "sensor.downstairs_ac_power",
+         "energy": None, "icon": "ac"},
+        {"id": "ac_up", "name": "Upstairs A/C", "power": "sensor.upstairs_ac_power",
+         "energy": None, "icon": "ac"},
+        {"id": "ac_bed", "name": "Bedroom A/C", "power": "sensor.bedroom_ac_power",
+         "energy": None, "icon": "ac"},
+    ],
+    "loads": [
+        {
+            "id": "hot_water",
+            "name": "Hot water",
+            "icon": "water",
+            "switch": "switch.shellypro1_hotwatersystem",
+            "power_sensor": None,
+            "energy_sensor": None,
+            "rated_power_w": 3700,
+            "priority": 1,
+            "mode": "auto",
+            "boost_minutes": 60,
+            "start_spare_w": 4200,
+            "start_hold_s": 30,
+            "start_until": "17:30",
+            "stop_import_w": 300,
+            "stop_hold_s": 30,
+            "min_on_s": 300,
+            "min_off_s": 300,
+            "daily_min_h": 3.0,
+            "deadline": "15:00",
+            "allowed_start": "04:00",
+            "allowed_end": "18:00",
+            "min_sun_elevation": 10,
+            "noon_check": {"enabled": True, "time": "12:00", "progress_h": 1.5,
+                           "forecast_remaining_kwh": 15.0},
+            "allow_offpeak_preheat": False,
+            "infer_thermostat": True,
+        },
+        {
+            "id": "pool",
+            "name": "Pool pump",
+            "icon": "pool",
+            "switch": "switch.pool_pump_controller",
+            "power_sensor": "sensor.pool_pump_controller_power",
+            "energy_sensor": "sensor.pool_pump_controller_energy",
+            "rated_power_w": 80,
+            "priority": 3,
+            "mode": "auto",
+            "boost_minutes": 60,
+            "start_spare_w": 300,
+            "start_hold_s": 120,
+            "start_until": "17:00",
+            "stop_import_w": 300,
+            "stop_hold_s": 120,
+            "min_on_s": 600,
+            "min_off_s": 600,
+            "daily_min_h": 8.0,
+            "deadline": "16:30",
+            "allowed_start": "07:00",
+            "allowed_end": "17:30",
+            "min_sun_elevation": None,
+            "noon_check": {"enabled": False},
+            "allow_offpeak_preheat": False,
+            "infer_thermostat": False,
+        },
+    ],
+    "car": {
+        "enabled": True,
+        "name": "Tessy",
+        "battery": "sensor.front_yard_tessy_battery_level",
+        "range": "sensor.front_yard_tessy_battery_range",
+        "plugged": "binary_sensor.front_yard_tessy_charge_cable",
+        "charging_state": "sensor.front_yard_tessy_charging",
+        "charging_power": "sensor.front_yard_tessy_charger_power",
+        "location": "device_tracker.front_yard_tessy_location",
+        "charge_limit": "number.front_yard_tessy_charge_limit",
+        "capacity_kwh": 62.5,
+        "control": "none",  # none (watch only) | ocpp
+        "charger_current": None,  # number entity for amps, from the OCPP integration
+        "charger_switch": None,  # switch entity to start/stop charging
+        "charger_power": None,  # charger's own power sensor, preferred over the car's
+        "priority": 2,
+        "mode": "solar_min",  # off | solar | solar_min | fast
+        "min_soc": 50,
+        "topup_check": "23:30",
+        "min_a": 6,
+        "max_a": 32,
+        "voltage": 230,
+        "phases": 1,
+        "pause_after_s": 120,
+        "current_step_s": 60,
+    },
+    "battery": {
+        "enabled": False,
+        "brand": "none",  # none | sungrow | sigenergy
+        "soc": None,
+        "power": None,
+        "capacity_kwh": 0,
+        "priority_soc": 50,
+        "buffer_soc": 80,
+        "reserve_soc": 20,
+        "hold_for_car": True,
+        "grid_charge": False,
+        "night_export": False,
+        "export_min_c": 30.0,
+    },
+    "energy_plans": default_plans(),
+    "forecast": {
+        "learn": True,
+        "learn_days": 14,
+        "min_factor": 0.3,
+        "max_factor": 1.5,
+    },
+    "ui": {"theme": "auto"},
+}
+
+
+def _merge(base: Any, override: Any) -> Any:
+    """Merge saved settings over defaults so new settings appear after upgrades."""
+    if isinstance(base, dict) and isinstance(override, dict):
+        out = copy.deepcopy(base)
+        for key, value in override.items():
+            out[key] = _merge(base.get(key), value) if key in base else copy.deepcopy(value)
+        return out
+    return copy.deepcopy(override)
+
+
+class Settings:
+    def __init__(self, path: str):
+        self.path = path
+        self.data: dict[str, Any] = copy.deepcopy(DEFAULTS)
+        self.load()
+
+    def load(self) -> None:
+        if os.path.exists(self.path):
+            with open(self.path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            # Lists (loads, devices, plans) are replaced whole, not merged item by item.
+            self.data = _merge(DEFAULTS, saved)
+
+    def save(self) -> None:
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path) or ".", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(self.data, fh, indent=2)
+        os.replace(tmp, self.path)
+
+    def update(self, patch: dict[str, Any]) -> None:
+        self.data = _merge(self.data, patch)
+        self.save()
+
+    # Convenience accessors
+    @property
+    def shadow(self) -> bool:
+        return bool(self.data.get("shadow_mode", True))
+
+    def load_cfg(self, load_id: str) -> dict[str, Any] | None:
+        for load in self.data["loads"]:
+            if load["id"] == load_id:
+                return load
+        return None
+
+    def all_entities(self) -> list[str]:
+        """Every entity the app reads, so it can subscribe to exactly those."""
+        found: set[str] = set()
+
+        def walk(node: Any) -> None:
+            if isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+            elif isinstance(node, str) and "." in node and node.split(".")[0] in {
+                "sensor", "binary_sensor", "switch", "number", "device_tracker",
+                "select", "input_boolean", "input_number", "sun",
+            }:
+                found.add(node)
+
+        for key in ("site", "solar", "devices", "loads", "car", "battery"):
+            walk(self.data.get(key))
+        found.add("sun.sun")
+        return sorted(found)
