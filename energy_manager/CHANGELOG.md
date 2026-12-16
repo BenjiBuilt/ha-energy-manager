@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- Now: the spare-solar gauge's coloured arc no longer swings off the track when spare solar is above half the scale.
+
 ## 0.7.1
 
 - Battery & plans: 10 Energex plans added from the government's plan data (16 Dec 2026):

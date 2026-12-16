@@ -142,7 +142,7 @@ function gauge(live) {
   const max = Math.ceil((Math.max(maxT * 1.35, spare || 0) / 1000)) * 1000;
   const W = 300, H = 178, cx = 150, cy = 150, r = 118, sw = 16;
   const pt = (f, rr = r) => { const a = Math.PI * (1 - f); return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)]; };
-  const arc = (f0, f1, rr = r) => { const [x0, y0] = pt(f0, rr), [x1, y1] = pt(f1, rr); return `M${x0.toFixed(1)},${y0.toFixed(1)} A${rr},${rr} 0 ${f1 - f0 > 0.5 ? 1 : 0} 1 ${x1.toFixed(1)},${y1.toFixed(1)}`; };
+  const arc = (f0, f1, rr = r) => { const [x0, y0] = pt(f0, rr), [x1, y1] = pt(f1, rr); return `M${x0.toFixed(1)},${y0.toFixed(1)} A${rr},${rr} 0 0 1 ${x1.toFixed(1)},${y1.toFixed(1)}`; }; // a gauge arc never passes 180°, so never the large arc
   const f = spare === null || spare === undefined ? 0 : Math.min(Math.max(spare / max, 0), 1);
   let s = `<svg viewBox="0 0 ${W} ${H}" class="gauge-svg" role="img" aria-label="Spare solar">
     <defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="var(--solar-1)" stop-opacity=".55"/><stop offset="1" stop-color="var(--solar-1)"/></linearGradient></defs>
