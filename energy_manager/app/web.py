@@ -303,12 +303,24 @@ class Api:
             Tariff(value)  # raises if malformed
         self.s.settings.data[section] = value
         self.s.settings.save()
+        if section == "whatif":  # page choices and comparison plans: nothing live depends on them
+            return web.json_response({"ok": True, "settings": self.s.settings.data})
         self._cache.clear()
         self.s.engine.record(datetime.now(self.s.engine.tz), "app", "settings",
                              f"Settings changed: {section}", None, _user(request))
         await self.s.resubscribe()
         self.s.planner.build()
         return web.json_response({"ok": True, "settings": self.s.settings.data})
+
+    async def whatif(self, request: web.Request) -> web.Response:
+        """Replay a year of history with a battery and/or other plans."""
+        params = await request.json() if request.can_read_body else {}
+        try:
+            data = await self.s.whatif.compare(params or {})
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("What if failed")
+            return web.json_response({"ok": False, "reason": str(err)})
+        return web.json_response(data, dumps=lambda o: json.dumps(o, default=str))
 
     async def entities(self, request: web.Request) -> web.Response:
         domains = set(filter(None, request.query.get("domain", "").split(",")))
@@ -349,6 +361,7 @@ def build_app(app_state) -> web.Application:
     r.add_post("/api/car/trip", api.set_trip)
     r.add_get("/api/settings", api.get_settings)
     r.add_post("/api/settings", api.put_settings)
+    r.add_post("/api/whatif", api.whatif)
     r.add_get("/api/entities", api.entities)
     r.add_get("/api/forecast-entries", api.forecast_entries)
 

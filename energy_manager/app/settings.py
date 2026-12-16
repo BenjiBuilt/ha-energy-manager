@@ -13,7 +13,7 @@ import tempfile
 from typing import Any
 
 from .car import default_schedule
-from .tariff import default_plans
+from .tariff import default_plans, draft_plans
 
 DEFAULTS: dict[str, Any] = {
     "version": 1,
@@ -168,6 +168,14 @@ DEFAULTS: dict[str, Any] = {
         "export_min_c": 30.0,
     },
     "energy_plans": default_plans(),
+    # What if page: plans to compare against the current one, and the last choices made there
+    "whatif": {
+        "plans": draft_plans(),
+        "car_kwh_week": None,  # None = measured from the car
+        "battery_price": None,  # $ after rebates, for payback
+        "params": {"usable_kwh": 35.04, "power_kw": 10.0, "reserve_pct": 10, "rt_eff": 90,
+                   "grid_charge": True, "export": True, "plan": "current"},
+    },
     "forecast": {
         "learn": True,
         "learn_days": 14,

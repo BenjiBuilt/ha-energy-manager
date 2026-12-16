@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+- New **Battery & plans** page: replays the last 12 months hour by hour with a battery in place.
+  - Yearly bill with and without it, savings by size (1–5 Sigenergy modules or custom) and payback from the price after rebates.
+  - Month by month, and where the saving comes from.
+  - Battery rules, reserve, efficiency and the car's weekly kWh can all be changed.
+- Every plan entered is costed on the same year, with and without the battery.
+  - Plans can have free windows, capped bonus feed-in, daily credits and yearly credits.
+  - Plans still missing rates say what's missing.
+  - Amber and Flow Power are added at Energy Made Easy's average prices.
+  - GloBird ZEROHERO is waiting on its fact sheet.
+- The shed is filled in for the months before it was installed.
+- Laura's car charging is taken out of the history and re-added the way each plan would charge it.
+
 ## 0.5.1
 
 - Forecast methods: once both have at least 3 scored days, a method whose typical miss is 25% or more smaller is used on its own; close ones are blended. Re-checked every day over the last 14 days.

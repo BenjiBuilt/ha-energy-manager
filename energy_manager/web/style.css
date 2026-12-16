@@ -496,3 +496,77 @@ table.sched input[type=number] { width: 70px; }
 .delta.neutral { color: var(--ink-2); }
 .cmp-note { font-size: 12.5px; color: var(--ink-2); margin: -4px 0 10px; }
 .cmp-note b { color: var(--ink); font-weight: 600; }
+
+/* ================================================================ what if (battery + plans) */
+.wi-head { display: flex; gap: 12px; align-items: flex-start; }
+.wi-head > div { flex: 1; min-width: 0; }
+.card .wi-title { font-size: 20px; font-weight: 650; margin: 0 0 4px; letter-spacing: -.01em; }
+.wi-head .sub b { color: var(--ink); font-weight: 600; }
+.wi-status { white-space: nowrap; padding-top: 4px; }
+body:not(.wi-busy) .wi-status { visibility: hidden; }
+body.wi-busy .wi-result, body.wi-busy #wi-sizes, body.wi-busy #wi-why, body.wi-busy #wi-months, body.wi-busy #wi-plans { opacity: .55; transition: opacity .2s; }
+.wi-controls { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, .8fr); gap: 12px 16px; margin-top: 16px; align-items: start; }
+@media (max-width: 900px) { .wi-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .wi-controls .wi-size { grid-column: 1 / -1; } }
+.seg-wrap { display: flex; flex-wrap: wrap; }
+.seg-wrap button { flex: 1 0 auto; }
+.input-pre { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
+.input-pre span { padding: 0 2px 0 10px; color: var(--ink-2); }
+.field .input-pre input { border: 0; background: transparent; padding-left: 4px; }
+.wi-custom { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 12px 16px; margin-top: 10px; }
+.wi-custom[hidden] { display: none; }
+.wi-more { margin-top: 12px; }
+.wi-more summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 500; }
+.wi-more-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 16px; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.wi-more-body .field.check { grid-column: 1 / -1; }
+.wi-more-body .field.check label { margin-top: 4px; }
+.wi-result { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 18px; }
+.wi-stat { padding: 14px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
+.wi-stat.wi-main { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.wi-l { font-size: 12px; color: var(--ink-2); font-weight: 500; }
+.wi-v { font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wi-v small { font-size: 13px; font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+.wi-was { color: var(--ink-3); font-weight: 500; font-size: 20px; }
+.wi-arrow { color: var(--ink-3); font-weight: 400; font-size: 18px; margin: 0 6px; }
+.wi-f { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.wi-hintbox { display: flex; align-items: center; background: transparent; border-style: dashed; }
+.wi-hintbox .wi-f { font-size: 13px; }
+.wi-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.wi-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; margin-top: 10px; }
+.wi-steps > div { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.wi-steps > div.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.wi-steps span { font-size: 11.5px; color: var(--ink-2); }
+.wi-steps b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.wi-steps small { font-size: 11px; color: var(--ink-3); }
+.wi-why { display: flex; flex-direction: column; gap: 10px; }
+.wi-why-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(60px, 1fr) 76px; gap: 12px; align-items: center; }
+.wi-why-text b { display: block; font-size: 13.5px; font-weight: 600; }
+.wi-why-text small { font-size: 12px; color: var(--ink-2); }
+.wi-why-bar { height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
+.wi-why-bar span { display: block; height: 100%; border-radius: 5px; }
+.wi-why-bar span.pos { background: var(--accent); }
+.wi-why-bar span.neg { background: var(--axis); }
+.wi-why-v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wi-why-v.neg { color: var(--ink-2); }
+.wi-why-row.total { border-top: 1px solid var(--line); padding-top: 10px; }
+.wi-why-row.total .wi-why-v { font-size: 16px; }
+.table-wrap { overflow-x: auto; }
+table.wi-plans { min-width: 640px; }
+table.wi-plans td { vertical-align: middle; }
+@media (max-width: 700px) { .wi-notes { display: none; } }
+table.wi-plans tr.sel td { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.wi-pname { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wi-pname b { font-weight: 600; font-size: 13.5px; }
+.wi-missing { color: var(--serious); margin-top: 3px; }
+.wi-notes { margin-top: 3px; max-width: 520px; line-height: 1.4; }
+.wi-act { white-space: nowrap; }
+.wi-act .btn + .btn { margin-left: 6px; }
+a.btn { text-decoration: none; color: inherit; display: inline-block; }
+.wi-modal { width: min(820px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+.wi-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 700px) { .wi-form { grid-template-columns: minmax(0, 1fr); } }
+.wi-how { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.wi-how b { color: var(--ink); font-weight: 600; }
+.wi-loading { display: flex; gap: 14px; align-items: center; padding: 18px 4px; }
+.spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--accent); animation: wi-spin .9s linear infinite; flex: none; }
+@keyframes wi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }

@@ -15,6 +15,7 @@ from .engine import Engine
 from .forecast import Forecaster
 from .ha import HAClient
 from .history import History
+from .whatif import WhatIf
 from .planner import Planner
 from .settings import Settings
 from .tariff import Tariff
@@ -36,6 +37,7 @@ class AppState:
         self.engine = Engine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.planner = Planner(self.ha, self.settings, self.tariff, self.forecaster, self.engine)
         self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
+        self.whatif = WhatIf(self.ha, self.settings, self.tariff)
         self._lock = asyncio.Lock()
         self._published: dict[str, tuple] = {}
 

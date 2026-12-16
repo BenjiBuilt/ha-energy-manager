@@ -27,6 +27,8 @@ class Band:
     end: str = "24:00"
     days: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])  # Mon=0
     months: list[int] = field(default_factory=lambda: list(range(1, 13)))
+    # Feed-in bands only: the band rate applies to the first this-many kWh a day
+    cap_kwh_day: float | None = None
 
     def __post_init__(self) -> None:
         # An empty or missing list means "every day" / "every month"
@@ -188,4 +190,62 @@ def default_plans() -> list[dict]:
     ]
 
 
-__all__ = ["Band", "Plan", "Tariff", "default_plans"]
+def draft_plans() -> list[dict]:
+    """Plans Ben looked at for the battery (Nov 2026 chat). Rates still to come from
+    the Energex price fact sheets, so they show as incomplete until filled in."""
+    return [
+        {
+            "id": "globird-zerohero",
+            "name": "GloBird ZEROHERO",
+            "retailer": "GloBird",
+            "type": "tou",
+            "supply_c_day": None,
+            "bands": [
+                {"name": "Free", "c_kwh": 0, "start": "", "end": ""},
+                {"name": "Peak", "c_kwh": None, "start": "", "end": ""},
+                {"name": "Off-peak", "c_kwh": None, "start": "", "end": ""},
+            ],
+            "feed_in_c_kwh": None,
+            "feed_in_bands": [
+                {"name": "Super Export", "c_kwh": 10, "start": "18:00", "end": "21:00", "cap_kwh_day": 15},
+            ],
+            "daily_credits": [
+                {"name": "ZEROHERO credit", "credit_c": 100, "start": "", "end": "", "max_import_kwh": 0.03},
+            ],
+            "other_credits_yr": 0,
+            "notes": "Free 3-hour midday window (up to 50 kWh a day). $1 a day if you import under "
+                     "0.03 kWh in the 2-hour evening peak. Super Export 10c on the first 15 kWh "
+                     "exported 6–9 pm (Sept 2026 data). Needs the fact sheet for import rates, "
+                     "window times, supply and the normal feed-in.",
+        },
+        {
+            "id": "amber-battery-solar",
+            "name": "Amber Battery + Solar",
+            "retailer": "Amber",
+            "type": "flat",
+            "estimate": True,
+            "supply_c_day": 122.83,
+            "bands": [{"name": "Average", "c_kwh": 15.70, "start": "00:00", "end": "24:00"}],
+            "feed_in_c_kwh": 5.7,
+            "feed_in_bands": [],
+            "notes": "Wholesale prices that change every 5 minutes. Costed here at Energy Made Easy's "
+                     "average (15.70c in, 5.7c out, 16 Dec 2026). With SmartShift, Amber's software "
+                     "runs the battery.",
+        },
+        {
+            "id": "flow-battery-solar-ev",
+            "name": "Flow Power Home Battery+Solar+EV",
+            "retailer": "Flow Power",
+            "type": "flat",
+            "estimate": True,
+            "supply_c_day": 140.20,
+            "bands": [{"name": "Average", "c_kwh": 19.76, "start": "00:00", "end": "24:00"}],
+            "feed_in_c_kwh": 2.0,
+            "feed_in_bands": [],
+            "notes": "Wholesale-based prices that vary through the day. Costed here at Energy Made "
+                     "Easy's average (19.76c in, 2c out, 16 Dec 2026).",
+        },
+    ]
+
+
+__all__ = ["Band", "Plan", "Tariff", "default_plans", "draft_plans"]

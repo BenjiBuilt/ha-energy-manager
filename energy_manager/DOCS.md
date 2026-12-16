@@ -49,12 +49,33 @@ Until the Sigenergy charger is connected (control `none`), nothing is switched: 
 - **Today**: today's KPIs, power curve, grid, energy by hour, solar by array against forecast, when the loads ran, where the energy went and what it cost. Use the arrows to look at earlier days.
 - **History**: day, week, month and year, compared with the previous period.
 - **Plan**: today or tomorrow in plain terms: whether there's enough sun, when the hot water, pool and car should run and whether any of it needs the grid, plus the best times to use power.
+- **Battery & plans**: your last 12 months replayed hour by hour with a battery in place. Shows the yearly bill with and without it, savings for 1 to 5 Sigenergy modules (or a custom size), payback from the price you enter, month by month, and where the saving comes from. It also costs every plan you've entered on the same year, with and without the battery, car included. See "Battery and plan what-if" below.
 - **Shadow report** and **Decision log**.
 - **Settings**: devices, rules, car, solar arrays and forecasts, monitored devices, energy plans and (later) the battery.
 
 ## Energy plans
 
 Prices come from the plans in Settings → Energy plan. Each plan applies from its start date, so changing retailer doesn't rewrite history. Bands are checked top to bottom; the first that matches the time and day sets the price. Wholesale plans (e.g. Amber) read a live price sensor.
+
+## Battery and plan what-if
+
+- **Data**: a year of hourly meter statistics. Days with meter jumps or gaps are skipped, and totals are scaled to a full year.
+- **Arrays added part-way through the year** (the shed) are filled in from the house array, using the hourly ratio between the two since both ran.
+- **The car**: charging already in the history (below 8 kW) is taken out. The weekly kWh you set is put back, charged Energy Manager's way: spare solar while it's home, then the cheapest hours before each departure in the car's schedule. Leave the weekly kWh blank to use what the car's battery level says it has used lately.
+- **Battery rules**:
+  - charges from spare solar
+  - covers the house down to the reserve
+  - rests in the cheapest hours and tops up only what the next stretch needs
+  - fills in free windows
+  - sells stored energy only when a bonus feed-in beats refilling
+  - never charges the car
+- **Forecasts**: the replay assumes a good forecast of the next day.
+- **Plans to compare** are kept separately from your real plan. A plan can have:
+  - free windows: an import rate of 0
+  - bonus feed-in windows, with an optional daily kWh limit
+  - daily credits: paid when imports in a window stay under a limit
+  - other yearly credits
+- **Wholesale plans** can only be costed at an average price. A battery run against real wholesale prices usually does better than that average shows.
 
 ## Forecasts
 
