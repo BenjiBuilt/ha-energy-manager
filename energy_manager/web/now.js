@@ -7,7 +7,7 @@ const { $, esc, api, fmtW, fmtC, fmtPct, fmtH, fmtPrice } = EM;
 EM.pages = EM.pages || {};
 
 const MODE_LABELS = { auto: "Auto", on: "On", off: "Off", boost: "Boost" };
-const CAR_MODES = { off: "Off", solar: "Solar", solar_min: "Top-up", fast: "Fast" };
+const CAR_MODES = { off: "Off", solar: "Solar only", solar_min: "Smart", fast: "Fast" };
 const STATUS = {
   running: ["Running", "good"], waiting: ["Waiting", ""], protected: ["Guarantee", "warn"], off: ["Off hours", ""],
   manual: ["Manual", "accent"], unavailable: ["Unavailable", "bad"], idle: ["Idle", ""],
@@ -231,28 +231,101 @@ function carTile(car) {
   const soc = car.soc === null || car.soc === undefined ? null : Math.round(car.soc);
   const limit = car.limit || 100;
   const charging = car.charging_w > 50;
-  const minSoc = cfg.min_soc || 0;
+  const cp = car.charge_plan || {};
+  const target = cp.target;
   const svg = soc !== null ? `<svg viewBox="0 0 96 96" class="tile-ring">
-      ${ring(48, 48, 40, [{ v: soc, colour: soc < minSoc ? "var(--serious)" : "var(--home)" }], 100, 8)}
-      ${(() => { const a = (limit / 100) * 2 * Math.PI - Math.PI / 2; return `<line x1="${48 + 33 * Math.cos(a)}" y1="${48 + 33 * Math.sin(a)}" x2="${48 + 47 * Math.cos(a)}" y2="${48 + 47 * Math.sin(a)}" stroke="var(--ink-2)" stroke-width="2.5" stroke-linecap="round"/>`; })()}
+      ${ring(48, 48, 40, [{ v: soc, colour: target && soc < target.soc ? "var(--serious)" : "var(--home)" }], 100, 8)}
+      ${target ? (() => { const a = (target.soc / 100) * 2 * Math.PI - Math.PI / 2; return `<line x1="${48 + 33 * Math.cos(a)}" y1="${48 + 33 * Math.sin(a)}" x2="${48 + 47 * Math.cos(a)}" y2="${48 + 47 * Math.sin(a)}" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/>`; })() : ""}
       <text x="48" y="50" text-anchor="middle" class="ring-val">${soc}%</text>
       <text x="48" y="64" text-anchor="middle" class="ring-sub">${car.range_km ? `${Math.round(car.range_km)} km` : ""}</text></svg>` : "";
   const watch = car.status === "watch";
+  const chip = watch ? (car.would_a ? `<span class="chip ${car.source === "solar" ? "good" : "accent"}">Would charge</span>` : `<span class="chip">Watching</span>`)
+    : `<span class="chip ${car.status === "charging" ? "good" : ""}">${car.status === "charging" ? (car.source === "grid" ? "Grid top-up" : "Solar") : "Waiting"}</span>`;
+  const need = target ? (cp.need_kwh > 0
+    ? `<div class="tile-meta"><b>${target.soc}% by ${esc(target.label)}</b> for ${esc(target.why)}: ${cp.start ? `top-up ${esc(EM.time(cp.start))} – ${esc(EM.time(cp.end))} ≈ ${fmtC(cp.cost_c)}` : `${cp.need_kwh.toFixed(1)} kWh to go`}</div>`
+    : `<div class="tile-meta">✓ Has the ${target.soc}% needed for ${esc(target.label)}</div>`) : "";
+  const trip = cfg.trip ? `<div class="trip-chip">Trip charge: <b>${cfg.trip.target_soc}% by ${esc(new Date(cfg.trip.by).toLocaleString("en-AU", { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b><button class="link-btn" data-trip-cancel>Cancel</button></div>` : "";
   return `<div class="tile ${charging ? "is-on" : ""}">
     <div class="tile-head">
       <span class="tile-ico ${charging ? "on" : ""}">${EM.icons.car}</span>
       <div class="tile-title"><div class="tile-name">${esc(cfg.name || "Car")}</div>
       <div class="tile-state">${car.home === false ? "Away" : car.plugged ? (charging ? `Charging · ${fmtW(car.charging_w, 1)}` : "Plugged in") : "Not plugged in"}</div></div>
-      <span class="chip ${watch ? "" : "good"}">${watch ? "Watching" : esc(car.status)}</span>
+      ${chip}
     </div>
     <div class="tile-body">${svg}
-      <div class="tile-text"><div class="tile-reason">${esc(car.reason.replace(/^Watching only: /, ""))}</div>
-      ${car.plan ? `<div class="tile-meta">${esc(car.plan)}</div>` : `<div class="tile-meta">Limit ${Math.round(limit)}% · top-up minimum ${minSoc}%</div>`}
-      ${watch ? `<div class="tile-meta muted">Charging control starts with the Sigenergy charger.</div>` : ""}</div>
+      <div class="tile-text"><div class="tile-reason">${esc(car.reason)}</div>${need}
+      ${cp.limit_warning ? `<div class="tile-meta warn-text">${esc(cp.limit_warning)}</div>` : ""}</div>
     </div>
-    ${modeSeg("car", cfg.mode, false, CAR_MODES)}
+    ${trip}
+    <div class="tile-actions">${modeSeg("car", cfg.mode, false, CAR_MODES)}<button class="btn trip-btn" data-trip-open>Trip charge…</button></div>
   </div>`;
 }
+
+// ---------------------------------------------------------------- trip charge dialog
+EM.openTrip = () => {
+  const cfg = EM.state.settings?.car || {};
+  const now = new Date();
+  const opt = (d, label) => `<option value="${d.toISOString()}">${label}</option>`;
+  const next6 = new Date(now); next6.setHours(6, 0, 0, 0); if (next6 <= now) next6.setDate(next6.getDate() + 1);
+  const choices = [opt(next6, `Tomorrow morning, 6 am`)];
+  for (let i = 1; i <= 6; i++) {
+    const d = new Date(next6); d.setDate(d.getDate() + i);
+    choices.push(opt(d, `${d.toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" })}, 6 am`));
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "modal-wrap";
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-label="Trip charge">
+    <h2>Trip charge</h2>
+    <p class="muted">Charge ${esc(cfg.name || "the car")} to a higher level before a long drive, using the cheapest hours (overnight off-peak) before you leave.</p>
+    <div class="form" style="grid-template-columns:1fr 1fr">
+      <div class="field"><label>Charge to</label><select id="trip-soc">${[60, 70, 80, 90, 100].map((v) => `<option ${v === 90 ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="field"><label>Ready by</label><select id="trip-by">${choices.join("")}<option value="custom">Another time…</option></select></div>
+      <div class="field" id="trip-custom-wrap" style="display:none;grid-column:1/-1"><label>Ready by (date and time)</label><input type="datetime-local" id="trip-custom"></div>
+    </div>
+    <div class="small muted" id="trip-note" style="margin-top:8px"></div>
+    <div class="save-bar"><span class="status" id="trip-status"></span><button class="btn" id="trip-close">Close</button><button class="btn primary" id="trip-go">Set trip charge</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+  wrap.querySelector("#trip-close").onclick = close;
+  const limit = EM.state.lastCar?.limit;
+  const note = () => {
+    const v = +wrap.querySelector("#trip-soc").value;
+    wrap.querySelector("#trip-note").textContent = limit && v > limit ? `Tessy's own charge limit is ${Math.round(limit)}%. Raise it in the Tesla app or it will stop there.` : "";
+  };
+  wrap.querySelector("#trip-soc").onchange = note; note();
+  wrap.querySelector("#trip-by").onchange = (e) => { wrap.querySelector("#trip-custom-wrap").style.display = e.target.value === "custom" ? "" : "none"; };
+  wrap.querySelector("#trip-go").onclick = async () => {
+    let by = wrap.querySelector("#trip-by").value;
+    if (by === "custom") {
+      const v = wrap.querySelector("#trip-custom").value;
+      if (!v) { wrap.querySelector("#trip-status").textContent = "Pick a date and time"; return; }
+      by = new Date(v).toISOString();
+    }
+    try {
+      const res = await api("api/car/trip", { target_soc: +wrap.querySelector("#trip-soc").value, by });
+      EM.state.settings.car.trip = res.trip;
+      close();
+      EM.toast("Trip charge set");
+      EM.rerender();
+    } catch (err) { wrap.querySelector("#trip-status").textContent = err.message; }
+  };
+};
+
+EM.cancelTrip = async () => {
+  try {
+    await api("api/car/trip", { cancel: true });
+    EM.state.settings.car.trip = null;
+    EM.toast("Trip charge cancelled");
+    EM.rerender();
+  } catch (err) { EM.toast(err.message); }
+};
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-trip-open]")) EM.openTrip();
+  else if (e.target.closest("[data-trip-cancel]")) EM.cancelTrip();
+});
 
 // ---------------------------------------------------------------- today strip
 function todayKpis(t, fc) {
@@ -318,6 +391,7 @@ EM.pages.now = {
     $("#now-updated").textContent = live.engine.snapshot?.stale ? "⚠ grid meter quiet" : `Live · ${EM.time(live.time)}`;
     $("#now-using").innerHTML = usingNow(live);
     $("#now-gauge").innerHTML = gauge(live);
+    EM.state.lastCar = live.engine.car;
     $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l, shadow)).join("") + carTile(live.engine.car);
 
     // slower data

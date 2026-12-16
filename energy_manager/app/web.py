@@ -258,6 +258,22 @@ class Api:
         await self.s.cycle()
         return web.json_response(self.s.engine.status())
 
+    async def set_trip(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        try:
+            if body.get("cancel"):
+                self.s.engine.set_trip(None, None, _user(request))
+            else:
+                target = float(body.get("target_soc", 90))
+                if not 20 <= target <= 100:
+                    raise ValueError("Target must be between 20 and 100%")
+                self.s.engine.set_trip(target, body.get("by"), _user(request))
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        await self.s.cycle()
+        return web.json_response({"trip": self.s.settings.data["car"].get("trip"),
+                                  "car": self.s.engine.status()["car"]})
+
     async def set_shadow(self, request: web.Request) -> web.Response:
         body = await request.json()
         enabled = bool(body.get("enabled"))
@@ -330,6 +346,7 @@ def build_app(app_state) -> web.Application:
     r.add_get("/api/shadow", api.shadow_report)
     r.add_post("/api/shadow", api.set_shadow)
     r.add_post("/api/loads/{load}/mode", api.set_mode)
+    r.add_post("/api/car/trip", api.set_trip)
     r.add_get("/api/settings", api.get_settings)
     r.add_post("/api/settings", api.put_settings)
     r.add_get("/api/entities", api.entities)

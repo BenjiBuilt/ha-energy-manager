@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import car as car_mod
 from .ha import HAClient, parse_ts
 from .tariff import Tariff
 
@@ -88,6 +89,9 @@ class CarState:
     reason: str = "Watching only"
     plan: str = ""
     status: str = "watch"
+    would_a: int = 0                 # what the engine would ask of a charger right now
+    source: str = ""                 # solar | grid | "" for the current (or would-be) charge
+    charge_plan: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -662,63 +666,73 @@ class Engine:
 
     async def _decide_car(self, now: datetime, cfg: dict, remaining: float, controlled: bool,
                           shadow: bool) -> float:
+        """Decide the charge current: grid top-up slots first, otherwise spare solar.
+
+        Watch-only (no charger yet) works the same way but only reports what it
+        would do.
+        """
         car = self.car
         volts = float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
         min_a, max_a = int(cfg.get("min_a", 6)), int(cfg.get("max_a", 32))
-        min_soc = float(cfg.get("min_soc", 50))
-        plan = ""
-        if car.soc is not None and car.soc < min_soc:
-            need_kwh = (min_soc - car.soc) / 100 * float(cfg.get("capacity_kwh", 60))
-            plan = (f"Below the {min_soc:.0f}% minimum: about {need_kwh:.1f} kWh to top up "
-                    "in the cheapest overnight slot")
-        car.plan = plan
-        if not controlled:
-            car.status = "watch"
-            bits = []
-            if car.soc is not None:
-                bits.append(f"{car.soc:.0f}%")
-            bits.append("plugged in" if car.plugged else "not plugged in")
-            if car.charging_w > 50:
-                bits.append(f"charging {car.charging_w / 1000:.1f} kW")
-            car.reason = "Watching only: " + ", ".join(bits)
-            # What the engine would offer the car with a smart charger
-            if car.plugged and car.home and remaining >= min_a * volts:
-                amps = min(max_a, int(remaining // volts))
-                car.reason += f". With the charger it could take {amps} A of spare solar now"
-            return 0.0
-
-        # ---- Controlled charging (OCPP charger), switched on once configured
         mode = cfg.get("mode", "solar_min")
-        target = 0
-        why = ""
-        if not (car.plugged and car.home):
-            why = "Not plugged in at home"
-        elif mode == "off":
-            why = "Charging off (set manually)"
+        self._expire_trip(now, cfg)
+        plan = car_mod.plan_charge(now, car.soc, cfg, self.tariff)
+        car.charge_plan = plan.to_dict()
+        if car.limit and plan.target and plan.target["soc"] > car.limit + 0.5:
+            car.charge_plan["limit_warning"] = (
+                f"{cfg.get('name', 'The car')}'s own charge limit is {car.limit:.0f}%, below the "
+                f"{plan.target['soc']:.0f}% needed. Raise it in the Tesla app.")
+        car.plan = self._car_plan_text(now, plan, cfg)
+        here = bool(car.plugged and car.home)
+
+        # ---- what to do right now
+        target, source, why = 0, "", ""
+        if mode == "off":
+            why = "Charging is off (set manually)"
+        elif not car.home:
+            why = "Away from home"
+        elif not car.plugged:
+            why = "Not plugged in" + (": plug in to top up" if plan.need_kwh > 0 and plan.slots
+                                      and (plan.slots[0][0] - now).total_seconds() < 6 * 3600 else "")
         elif mode == "fast":
-            target, why = max_a, "Fast: full current"
+            target, source, why = max_a, "grid", "Fast: charging at full current"
+        elif mode == "solar_min" and plan.need_kwh > 0 and plan.in_grid_slot(now):
+            target, source = max_a, "grid"
+            why = (f"Topping up to {plan.target['soc']:.0f}% for {plan.target['why']} "
+                   f"({plan.target['label']}) at {self.tariff.import_c(now):g}c: "
+                   f"{plan.need_kwh:.1f} kWh to go")
         else:
-            available = remaining + car.charging_w
-            amps = int(available // volts)
-            if amps >= min_a:
-                target = min(max_a, amps)
+            ceiling = car_mod.solar_ceiling(cfg, car.limit)
+            available = remaining + (car.charging_w if controlled else 0.0)
+            amps = int(max(available, 0) // volts)
+            if car.soc is not None and car.soc >= ceiling - 0.5:
+                why = f"Full enough on solar ({car.soc:.0f}% of the {ceiling:.0f}% solar ceiling)"
+            elif amps >= min_a:
+                target, source = min(max_a, amps), "solar"
                 why = f"Spare solar {available / 1000:.1f} kW → {target} A"
                 car.below_min_since = None
             else:
                 if not car.below_min_since:
                     car.below_min_since = now.isoformat()
                 waited = self._since(now, car.below_min_since) or 0
-                if car.virtual_charging and waited < cfg.get("pause_after_s", 120):
-                    target = min_a
-                    why = f"Spare solar under {min_a} A, pausing in {int(cfg.get('pause_after_s', 120) - waited)} s"
+                pause_s = cfg.get("pause_after_s", 120)
+                if car.virtual_charging and car.source == "solar" and waited < pause_s:
+                    target, source = min_a, "solar"
+                    why = f"Spare solar under {min_a} A, pausing in {int(pause_s - waited)} s"
                 else:
-                    why = "Not enough spare solar for the minimum 6 A"
-            if mode == "solar_min" and car.soc is not None and car.soc < min_soc and \
-                    self.tariff.band_name(now).lower().startswith("off"):
-                target, why = max_a, f"Overnight top-up to {min_soc:.0f}% at off-peak rate"
+                    why = f"Waiting for {min_a * volts / 1000:.1f} kW of spare solar"
+        car.would_a = target if here or mode == "fast" else 0
+
+        if not controlled:
+            car.status = "watch"
+            car.source = source if target else ""
+            car.reason = f"With the charger: {why[0].lower()}{why[1:]}" if target else why
+            return 0.0
+
+        # ---- controlled charging (OCPP or any charger with a current number + switch)
         changed_at = self._since(now, car.current_changed)
-        if target != car.target_a and (changed_at is None or
-                                       changed_at >= cfg.get("current_step_s", 60) or target == 0):
+        if target != car.target_a and (changed_at is None or target == 0 or source == "grid"
+                                       or changed_at >= cfg.get("current_step_s", 60)):
             self.record(now, "car", "current", f"{car.target_a} A → {target} A: {why}",
                         car.charging_w)
             car.target_a = target
@@ -734,9 +748,51 @@ class Engine:
                 except Exception as err:  # noqa: BLE001
                     self.record(now, "car", "error", f"Charger command failed: {err}", None)
         car.virtual_charging = car.target_a > 0
+        car.source = source if car.target_a else ""
         car.reason = why
         car.status = "charging" if car.target_a else "waiting"
         return car.target_a * volts
+
+    def _car_plan_text(self, now: datetime, plan, cfg: dict) -> str:
+        t = plan.target
+        if not t:
+            return "No charging targets set"
+        if plan.need_kwh <= 0:
+            return f"Has the {t['soc']:.0f}% needed for {t['label']}"
+        if not plan.slots:
+            return f"Needs {plan.need_kwh:.1f} kWh by {t['label']}"
+        start = plan.slots[0][0]
+        txt = (f"Needs {plan.need_kwh:.1f} kWh for {t['soc']:.0f}% by {t['label']}: "
+               f"top-up from {car_mod._label(start, now)} ≈ ${plan.cost_c / 100:.2f}")
+        if plan.short_kwh > 0.1:
+            txt += f" (about {plan.short_kwh:.1f} kWh short even charging flat out)"
+        return txt
+
+    def _expire_trip(self, now: datetime, cfg: dict) -> None:
+        trip = cfg.get("trip")
+        if trip and trip.get("by") and datetime.fromisoformat(trip["by"]) <= now:
+            cfg["trip"] = None
+            self.settings.save()
+            self.record(now, "car", "trip_end", "Trip charge finished", self.car.soc)
+
+    def set_trip(self, target_soc: float | None, by: str | None, user: str | None = None) -> None:
+        now = self.now()
+        cfg = self.settings.data["car"]
+        if target_soc is None:
+            cfg["trip"] = None
+            self.record(now, "car", "trip_end", "Trip charge cancelled", self.car.soc, user)
+        else:
+            when = datetime.fromisoformat(by.replace("Z", "+00:00")) if by else None
+            if when is None:
+                raise ValueError("Pick a time in the future")
+            when = when.replace(tzinfo=self.tz) if when.tzinfo is None else when.astimezone(self.tz)
+            if when <= now:
+                raise ValueError("Pick a time in the future")
+            cfg["trip"] = {"target_soc": float(target_soc), "by": when.isoformat(),
+                           "set_by": user, "created": now.isoformat(timespec="seconds")}
+            self.record(now, "car", "trip", f"Trip charge: {target_soc:.0f}% by "
+                        f"{car_mod._label(when, now)}", self.car.soc, user)
+        self.settings.save()
 
     # -------------------------------------------------------------- day roll
     def _roll_day(self, now: datetime) -> None:

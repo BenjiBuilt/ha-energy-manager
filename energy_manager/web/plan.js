@@ -68,7 +68,7 @@ function timeline(host, plan, day, dayLoads, car, actual) {
   const chartH = narrow ? 120 : 150, laneH = narrow ? 26 : 30, gap = 8;
   const lanes = [
     ...dayLoads.map((l) => ({ kind: "load", name: l.name, l })),
-    ...(car && car.slots && car.slots.some((t) => { const x = new Date(t).getTime(); return x >= t0 && x < t1; }) ? [{ kind: "car", name: EM.state.settings.car.name || "Car" }] : []),
+    ...(car && car.enabled && ((car.slots || []).some((x) => { const t = new Date(x.t).getTime(); return t >= t0 && t < t1; }) || (day.car_home_day && (day.car_solar || []).length)) ? [{ kind: "car", name: EM.state.settings.car.name || "Car" }] : []),
     { kind: "free", name: "Spare solar" },
     { kind: "price", name: "Price" },
   ];
@@ -141,10 +141,19 @@ function timeline(host, plan, day, dayLoads, car, actual) {
       });
       if (ln.l.status === "done") s += `<text x="${L + 10}" y="${y + laneH / 2 + 4}" class="lane-note">Done for the day ✓</text>`;
     } else if (ln.kind === "car") {
-      const ts = car.slots.map((t) => new Date(t).getTime()).filter((x) => x >= t0 && x < t1).sort();
-      const groups = [];
-      ts.forEach((t) => { const g = groups[groups.length - 1]; if (g && t - g[1] <= 3600e3) g[1] = t; else groups.push([t, t]); });
-      groups.forEach(([a, e]) => { s += bar(X(a), X(e + 3600e3), y, car.controlled ? "var(--grid)" : "transparent", car.controlled ? "Top-up" : "Top-up (plug in)", car.controlled ? "#fff" : "var(--ink-2)", car.controlled ? "" : 'stroke="var(--grid)" stroke-width="2" stroke-dasharray="4 3"'); });
+      const group = (ts, step) => {
+        const out = [];
+        ts.sort((a, b) => a - b).forEach((t) => { const g = out[out.length - 1]; if (g && t - g[1] <= step) g[1] = t; else out.push([t, t]); });
+        return out.map(([a, e]) => [a, e + step]);
+      };
+      if (day.car_home_day) {
+        group((day.car_solar || []).map((x) => new Date(x.t).getTime()), 3600e3).forEach(([a, e]) => {
+          s += bar(X(a), X(e), y, "color-mix(in srgb, var(--solar-1) 16%, var(--surface))", "Solar", "var(--ink)", 'stroke="var(--solar-1)" stroke-width="1.5" stroke-dasharray="4 3"', "Solar if plugged in");
+        });
+      }
+      group((car.slots || []).map((x) => new Date(x.t).getTime()).filter((x) => x >= t0 && x < t1), 1800e3).forEach(([a, e]) => {
+        s += bar(X(a), X(e), y, "var(--grid)", "Top-up", "#fff", "", `Top-up ${span(new Date(a).toISOString(), new Date(e).toISOString())}`);
+      });
     } else if (ln.kind === "free") {
       (day.windows.free_solar || []).forEach((w) => {
         const a = new Date(w.start).getTime(), e = new Date(w.end).getTime();
@@ -216,23 +225,52 @@ function bestTimes(day, when) {
 function carAdvice(plan, day, live, when) {
   const cfg = EM.state.settings.car || {};
   const car = live?.engine?.car || {};
-  if (!cfg.enabled || car.soc === null || car.soc === undefined) return `<div class="muted">No car data yet.</div>`;
-  const name = esc(cfg.name || "The car");
   const p = plan.car || {};
+  if (!p.enabled || car.soc === null || car.soc === undefined) return `<div class="muted">No car data yet.</div>`;
+  const name = esc(cfg.name || "The car");
   const capacity = cfg.capacity_kwh || 60;
   const kmPerKwh = car.range_km && car.soc ? car.range_km / ((car.soc / 100) * capacity) : 6;
+  const row = (icon, tone, title, text) => `<div class="bt-row"><span class="bt-ico ${tone}">${icon}</span><div><div class="bt-title">${title}</div><div class="bt-text">${text}</div></div></div>`;
   let html = `<div class="car-top"><div class="car-soc">${Math.round(car.soc)}<small>%</small></div><div class="muted">${car.range_km ? `${Math.round(car.range_km)} km range · ` : ""}${car.plugged ? "plugged in" : "not plugged in"}${car.home === false ? " · away" : ""}</div></div>`;
-  if (p.need_kwh) {
-    const ts = (p.slots || []).map((t) => new Date(t).getTime()).sort();
-    const from = ts.length ? hourLabel(new Date(ts[0]).toISOString()) : "";
-    html += `<div class="bt-row"><span class="bt-ico cheap">☾</span><div><div class="bt-title">Top up to ${p.min_soc}% overnight</div><div class="bt-text">About ${p.need_kwh} kWh from ${from} at ${fmtPrice((plan.slots.find((s) => s.t === p.slots[0]) || {}).import_c)}, roughly ${fmtC(p.cost_c)}. ${p.controlled ? "Energy Manager will do this automatically." : "Until the Sigenergy charger is connected, plug in and set Tessy's scheduled charging to start after midnight."}</div></div></div>`;
-  } else {
-    html += `<div class="bt-row"><span class="bt-ico">✓</span><div><div class="bt-title">Above the ${cfg.min_soc}% minimum</div><div class="bt-text">No grid charging needed.</div></div></div>`;
+  const t = p.target;
+  if (t && p.need_kwh > 0) {
+    const how = p.start ? `${span(p.start, p.end)} at ${fmtPrice(p.slots[0].c)}, about ${fmtC(p.cost_c)}` : "";
+    html += row(t.kind === "trip" ? "✈" : "☾", "cheap", `Top up to ${t.soc}% by ${esc(t.label)}`,
+      `About ${p.need_kwh.toFixed(1)} kWh for ${esc(t.why)}${how ? `: ${how}` : ""}. ${p.controlled ? "Energy Manager does this automatically." : `Until the Sigenergy charger is connected: plug in and set ${name}'s scheduled charging to start at 12 am.`}${p.short_kwh > 0.1 ? ` Even charging flat out it will be about ${p.short_kwh.toFixed(1)} kWh short.` : ""}`);
+  } else if (t) {
+    html += row("✓", "", `Ready for ${esc(t.label)}`, `${name} has the ${t.soc}% needed for ${esc(t.why)}, so no grid charging is planned.`);
   }
-  if (day.car_kwh >= 1) {
-    html += `<div class="bt-row"><span class="bt-ico sun">☀</span><div><div class="bt-title">About ${Math.round(day.car_kwh)} kWh of spare solar ${when}</div><div class="bt-text">If ${name} is home and plugged in, that's roughly ${Math.round((day.car_kwh * kmPerKwh) / 10) * 10} km of driving for free.${cfg.control === "none" ? " Smart solar charging starts with the Sigenergy charger." : ""}</div></div></div>`;
+  if (p.limit_warning) html += row("!", "dear", `Charge limit is ${Math.round(p.limit)}%`, `${name}'s own limit is below the ${t.soc}% needed. Raise it in the Tesla app.`);
+  if (day.car_kwh >= 1 && day.outlook !== "over") {
+    html += row("☀", "sun", `About ${Math.round(day.car_kwh)} kWh of spare solar ${when}`,
+      `${day.car_home_day ? `${name} is usually home then.` : `If ${name} is home.`} Plugged in, that's roughly ${Math.round((day.car_kwh * kmPerKwh) / 10) * 10} km of driving for free${p.controlled ? "" : ", once the charger can follow the sun"}.`);
+  }
+  const trip = cfg.trip;
+  html += trip
+    ? `<div class="trip-chip" style="margin-top:10px">Trip charge: <b>${trip.target_soc}% by ${esc(new Date(trip.by).toLocaleString("en-AU", { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b><button class="link-btn" data-trip-cancel>Cancel</button></div>`
+    : `<div style="margin-top:10px"><button class="btn" data-trip-open>Trip charge…</button> <span class="small muted">Charge higher overnight before a long drive</span></div>`;
+  const week = (p.upcoming || []).filter((r) => r.kind === "schedule").slice(0, 7);
+  if (week.length) {
+    html += `<div class="week"><div class="side-title" style="margin-top:14px">The week ahead</div><div class="week-row">${week.map((r) => `<span class="week-chip ${r.soc >= 70 ? "high" : ""}"><b>${esc(r.label.replace(/^(\w)/, (c) => c.toUpperCase()))}</b>${r.soc}%</span>`).join("")}</div>
+      <div class="small muted" style="margin-top:6px">Change these in Settings → Car.</div></div>`;
   }
   return html;
+}
+
+function carVerdict(plan, day) {
+  const p = plan.car || {};
+  if (!p.enabled) return null;
+  const name = esc(EM.state.settings.car?.name || "Car");
+  const t0 = new Date(day.date + "T00:00:00").getTime(), t1 = t0 + 86400e3;
+  const inDay = (p.slots || []).filter((x) => { const t = new Date(x.t).getTime(); return t >= t0 && t < t1; });
+  if (inDay.length && p.target) {
+    const end = new Date(new Date(inDay[inDay.length - 1].t).getTime() + 1800e3).toISOString();
+    return { tone: "warn", icon: "⚡", text: `<b>${name}</b> tops up ${span(inDay[0].t, end)} to reach ${p.target.soc}% for ${esc(p.target.why)} · about ${fmtC(p.cost_c)}` };
+  }
+  if (day.car_home_day && day.car_kwh >= 1 && day.outlook !== "over") {
+    return { tone: "good", icon: "☀", text: `<b>${name}</b> can take about ${Math.round(day.car_kwh)} kWh of spare solar if plugged in` };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- page
@@ -253,6 +291,8 @@ EM.pages.plan = {
     const arrays = EM.state.settings.solar;
     const over = day.outlook === "over";
     const verdicts = dayLoads.map((l) => verdict(l, over));
+    const cv = carVerdict(plan, day);
+    if (cv) verdicts.push(cv);
 
     const legendItems = arrays.map((a, i) => ({ name: a.name + (di === 0 ? " solar forecast" : " solar"), colour: EM.solarColour(i) }));
     if (di === 0) legendItems.push({ name: "Actual solar", colour: "var(--ink)", kind: "line" });
@@ -281,7 +321,7 @@ EM.pages.plan = {
       </section>
       <div class="grid g-2" style="margin-top:14px">
         <section class="panel"><div class="panel-head"><h2>Best times to use power ${when}</h2></div>${over ? `<div class="muted">See tomorrow for the next solar window.</div>` : bestTimes(day, when)}</section>
-        <section class="panel"><div class="panel-head"><h2>${esc(EM.state.settings.car?.name || "Car")}</h2></div>${carAdvice(plan, day, live, when)}</section>
+        <section class="panel"><div class="panel-head"><h2>${esc(EM.state.settings.car?.name || "Car")} charging</h2></div>${carAdvice(plan, day, live, when)}</section>
       </div>
       <details class="panel plan-how" style="margin-top:14px"><summary>How this plan is worked out</summary>
         <ul>

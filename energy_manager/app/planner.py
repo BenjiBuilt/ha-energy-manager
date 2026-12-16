@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import car as car_mod
 from .engine import _hhmm
 
 _LOGGER = logging.getLogger(__name__)
@@ -275,6 +276,14 @@ class Planner:
         car_max_w = float(car_cfg.get("max_a", 32)) * volts
         car_kwh = sum(min(s["left_wh"], car_max_w) * s["avail"] for s in future
                       if s["left_wh"] >= car_min_w) / 1000
+        schedule = car_cfg.get("schedule") or car_mod.default_schedule()
+        home_day = bool(schedule[day0.weekday()].get("home_day")) if schedule else False
+        car_solar = []
+        if car_cfg.get("enabled") and car_cfg.get("mode", "solar_min") != "off":
+            for s in future:
+                if s["left_wh"] >= car_min_w:
+                    car_solar.append({"t": s["t"], "kwh": round(min(s["left_wh"], car_max_w)
+                                                                * s["avail"] / 1000, 2)})
         day_loads = [l for l in loads if l["day"] == day0.date().isoformat()]
         short = [l for l in day_loads if l["status"] in ("grid", "short")]
         outlook = ("short" if short else "plenty" if left_kwh >= 8 else "enough")
@@ -320,6 +329,8 @@ class Planner:
                        if sunny else None),
             "left_kwh": round(left_kwh, 1),
             "car_kwh": round(car_kwh, 1),
+            "car_home_day": home_day,
+            "car_solar": car_solar,
             "outlook": outlook,
             "windows": {"free_solar": free, "cheap": cheap, "dear": dear},
             "price_low_c": lo, "price_high_c": hi,
@@ -332,32 +343,30 @@ class Planner:
         return low if low < max(prices) else None
 
     def _plan_car(self, slots: list[dict], now: datetime, tariff) -> dict[str, Any]:
+        """The car's charge plan in plain terms, plus what the next few days need."""
         cfg = self.settings.data["car"]
         car = self.engine.car
-        if not cfg.get("enabled") or car.soc is None:
-            return {"message": "No car data yet"}
-        min_soc = float(cfg.get("min_soc", 50))
-        capacity = float(cfg.get("capacity_kwh", 60))
-        out: dict[str, Any] = {"soc": car.soc, "min_soc": min_soc,
-                               "controlled": cfg.get("control") != "none"}
-        if car.soc >= min_soc:
-            out["message"] = f"At {car.soc:.0f}%, above the {min_soc:.0f}% minimum: solar only"
-            return out
-        need_kwh = (min_soc - car.soc) / 100 * capacity
-        kw = float(cfg.get("max_a", 32)) * float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1)) / 1000
-        hours = need_kwh / kw if kw else 0
-        night = [s for s in slots if datetime.fromisoformat(s["t"]) > now][:30]
-        night.sort(key=lambda s: (s["import_c"], s["t"]))
-        chosen = sorted(night[: max(1, int(hours + 0.999))], key=lambda s: s["t"])
-        cost = need_kwh * (chosen[0]["import_c"] if chosen else 0)
-        out.update({"need_kwh": round(need_kwh, 1), "hours": round(hours, 1),
-                    "slots": [s["t"] for s in chosen], "cost_c": round(cost, 1),
-                    "message": (f"{car.soc:.0f}% is below the {min_soc:.0f}% minimum: "
-                                f"{need_kwh:.1f} kWh at {chosen[0]['import_c'] if chosen else 0:g}c "
-                                f"≈ ${cost / 100:.2f}"
-                                + ("" if out["controlled"] else " (needs the smart charger)"))})
-        return out
-
+        if not cfg.get("enabled"):
+            return {"enabled": False}
+        plan = car_mod.plan_charge(now, car.soc, cfg, tariff).to_dict()
+        plan.update({
+            "enabled": True,
+            "controlled": cfg.get("control") != "none",
+            "trip": cfg.get("trip"),
+            "limit": car.limit,
+            "solar_ceiling": car_mod.solar_ceiling(cfg, car.limit),
+            "schedule": cfg.get("schedule") or car_mod.default_schedule(),
+        })
+        if car.limit and plan.get("target") and plan["target"]["soc"] > car.limit + 0.5:
+            plan["limit_warning"] = True
+        # Mark the planned top-up on the hourly slots for the timeline
+        for s in slots:
+            t = datetime.fromisoformat(s["t"])
+            n = sum(1 for x in plan["slots"]
+                    if t <= datetime.fromisoformat(x["t"]) < t + timedelta(hours=1))
+            if n:
+                s["runs"].append({"load": "car", "source": "grid", "h": n * car_mod.SLOT_MIN / 60})
+        return plan
 
 def _on_fraction_by_hour(rows: list[dict], start: datetime, end: datetime, tz) -> dict[int, float]:
     """Turn a switch's history into {hour start ms: fraction of the hour it was on}."""

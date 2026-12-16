@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Car charging plan:
+  - Weekly needs (Settings → Car): for each day, the time the car leaves and the charge it needs by then (default weekdays 45% by 7 am, Saturday 80% by 8 am, Sunday 60% by 8 am), and whether it's usually home in daylight (Friday).
+  - The earliest unmet need governs. Its top-up uses the cheapest half-hours before the deadline, the night closest to it first, so daytime solar (Friday's) gets first go; within a night, charging starts at the beginning of off-peak so the car is ready early.
+  - Otherwise the car only takes spare solar, after the hot water, up to a solar ceiling (90%) and the car's own limit.
+  - Trip charge: set a target and a ready-by time from the Now or Plan page; it overrides the week until then. Warns when the car's own charge limit is lower.
+  - Modes: Off, Solar only, Smart (default), Fast.
+- Watch-only until a charger is connected: the car tile and plan say what Energy Manager would do.
+- Plan page: car lane (top-ups, and solar on home days), car verdict, week ahead.
+
 ## 0.3.0
 
 - Plan page rewritten around plain questions: is there enough sun, what runs when, what will the grid cost, and when are the best times to use power.

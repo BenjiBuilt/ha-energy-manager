@@ -466,3 +466,23 @@ body.tablet .tabbar { display: grid; position: fixed; left: 0; right: 0; bottom:
 .plan-how li + li { margin-top: 6px; }
 
 @media (max-width: 640px) { .hide-narrow { display: none; } .plan-switch button { padding: 7px 16px; } }
+
+/* ================================================================ car: trip + schedule */
+.tile-actions { display: flex; gap: 8px; align-items: stretch; }
+.tile-actions .seg-wide { flex: 1; }
+.trip-btn { white-space: nowrap; }
+.trip-chip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.link-btn { border: 0; background: none; color: var(--accent); cursor: pointer; font-weight: 500; padding: 0; margin-left: auto; }
+.warn-text { color: var(--serious); }
+.modal-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(5, 8, 15, .55); display: grid; place-items: center; padding: 20px; }
+.modal { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px; width: min(480px, 100%); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.modal h2 { margin: 0 0 6px; font-size: 18px; }
+.modal p { margin: 0 0 14px; font-size: 13.5px; }
+table.sched input[type=time], table.sched input[type=number] { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+table.sched input[type=number] { width: 70px; }
+.small-btn { padding: 4px 8px; font-size: 12px; }
+@media (max-width: 760px) { .tile-actions { flex-direction: column; } }
+.week-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.week-chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 4px 10px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; }
+.week-chip b { font-weight: 600; }
+.week-chip.high { border-color: color-mix(in srgb, var(--home) 45%, transparent); }

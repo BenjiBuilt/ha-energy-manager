@@ -31,6 +31,18 @@ If the grid meter goes quiet the app makes no new starts until it's back. If Hom
 
 The element has no power meter yet. When the relay turns on and the grid barely moves, or the grid drops by 3 kW with the relay still on, the app concludes the thermostat has opened (tank hot) and stops counting the element's 3.7 kW against spare solar. When a power sensor is fitted, add it in Settings → Loads and the app uses it instead.
 
+## Car charging
+
+Settings → Car holds the week: for each day, when the car leaves and the minimum charge it needs by then. Energy Manager:
+
+1. Finds the next time the car doesn't have enough for.
+2. Plans the top-up in the cheapest hours before then, using the night closest to the deadline first, so solar during the day gets first go (Friday's sun before Friday night's top-up for the weekend). Within the night it starts at the beginning of off-peak, so the car is ready even if it leaves early.
+3. The rest of the time it only charges from spare solar, after the hot water and up to the solar ceiling.
+
+**Trip charge** (Now or Plan page): pick a level and a ready-by time for a long drive. It takes priority until that time, then clears itself. If the car's own charge limit (set in the Tesla app) is lower, the car stops there; the app warns you.
+
+Until the Sigenergy charger is connected (control `none`), nothing is switched: the app shows what it would do so the plan can be checked. With a home battery, grid top-ups for the car will not be taken from the battery.
+
 ## Pages
 
 - **Now**: power flow, managed loads with their reasons and mode controls, car, solar forecast.

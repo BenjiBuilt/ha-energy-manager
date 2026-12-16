@@ -12,6 +12,7 @@ import os
 import tempfile
 from typing import Any
 
+from .car import default_schedule
 from .tariff import default_plans
 
 DEFAULTS: dict[str, Any] = {
@@ -136,9 +137,13 @@ DEFAULTS: dict[str, Any] = {
         "charger_switch": None,  # switch entity to start/stop charging
         "charger_power": None,  # charger's own power sensor, preferred over the car's
         "priority": 2,
-        "mode": "solar_min",  # off | solar | solar_min | fast
-        "min_soc": 50,
-        "topup_check": "23:30",
+        "mode": "solar_min",  # off | solar (solar only) | solar_min (smart) | fast
+        # Weekly needs: at least min_soc % by the time the car leaves; home_day = usually
+        # parked at home in daylight (solar charging expected in the plan)
+        "schedule": default_schedule(),
+        "solar_max_soc": 90,  # solar charging stops here (and at the car's own limit)
+        "efficiency": 0.9,  # battery kWh per kWh from the wall
+        "trip": None,  # {"target_soc": 90, "by": iso} set from the app
         "min_a": 6,
         "max_a": 32,
         "voltage": 230,

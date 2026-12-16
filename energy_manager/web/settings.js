@@ -59,7 +59,8 @@ const CAR = [
   ["charging_power", "Car's charging power", "entity:sensor"],
   ["charge_limit", "Charge limit", "entity:number"],
   ["capacity_kwh", "Battery size (kWh)", "num"],
-  ["min_soc", "Top up to at least (%)", "num", "At the off-peak rate, in “Solar + 8c top-up” mode"],
+  ["solar_max_soc", "Stop solar charging at (%)", "num", "The car's own charge limit also applies"],
+  ["efficiency", "Charging efficiency", "num", "Battery kWh per kWh from the wall, about 0.9"],
   ["control", "Charger control", "select:none|ocpp", "“none” watches only. Choose OCPP once the Sigenergy charger is set up"],
   ["charger_current", "Charger current (number entity)", "entity:number", "From the OCPP integration"],
   ["charger_switch", "Charger on/off (switch)", "entity:switch"],
@@ -188,9 +189,29 @@ EM.pages.settings = {
     }
 
     if (tab === "car") {
-      body.innerHTML = `<div class="card"><div class="card-head"><h2>Car and charger</h2></div><div class="form" id="f-car">${CAR.map((f) => fieldHtml("car", f, s.car)).join("")}</div>${await datalists(CAR)}${bar("car")}
+      const sched = s.car.schedule || [];
+      body.innerHTML = `<div class="card"><div class="card-head"><h2>Weekly charging needs</h2><span class="sub">The car will have at least this much by the time it leaves</span></div>
+        <table class="t sched"><thead><tr><th>Day</th><th>Leaves at</th><th>Needs at least</th><th>Usually home in daylight</th></tr></thead><tbody>
+        ${sched.map((d, i) => `<tr data-sched="${i}"><td><b>${esc(d.day)}</b></td>
+          <td><input type="time" data-k="leave" value="${esc(d.leave || "")}"> <button class="btn small-btn" data-clear="${i}" title="No need this day">None</button></td>
+          <td><input type="number" min="0" max="100" step="5" data-k="min_soc" value="${d.min_soc ?? ""}"> %</td>
+          <td><input type="checkbox" data-k="home_day" ${d.home_day ? "checked" : ""}></td></tr>`).join("")}
+        </tbody></table>
+        <div class="small muted" style="margin-top:8px">Top-ups use the cheapest hours before each time, as late in the week as possible, so daytime solar gets first go. “Usually home in daylight” only affects the plan; on the day, solar charging happens whenever the car is plugged in at home.</div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Car and charger</h2></div><div class="form" id="f-car">${CAR.map((f) => fieldHtml("car", f, s.car)).join("")}</div>${await datalists(CAR)}${bar("car")}
         <div class="small muted">Until a charger is connected, Energy Manager only watches the car and shows what it would have done.</div></div>`;
-      $("#car-save").onclick = () => save("car", readForm($("#f-car"), s.car), $("#car-status"));
+      body.querySelectorAll("[data-clear]").forEach((b) => (b.onclick = () => { const row = b.closest("tr"); row.querySelector("[data-k=leave]").value = ""; row.querySelector("[data-k=min_soc]").value = ""; }));
+      $("#car-save").onclick = () => {
+        const value = readForm($("#f-car"), s.car);
+        value.schedule = EM.$$("[data-sched]").map((row) => ({
+          day: sched[+row.dataset.sched].day,
+          leave: row.querySelector("[data-k=leave]").value || null,
+          min_soc: row.querySelector("[data-k=min_soc]").value === "" ? null : Number(row.querySelector("[data-k=min_soc]").value),
+          home_day: row.querySelector("[data-k=home_day]").checked,
+        }));
+        save("car", value, $("#car-status"));
+      };
     }
 
     if (tab === "solar") {
