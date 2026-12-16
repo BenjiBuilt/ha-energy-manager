@@ -50,6 +50,8 @@ DEFAULTS: dict[str, Any] = {
             "kwp": 4.08,
             "inverter_kw": 5.0,
             "forecast_entries": ["01M9YJ7MHSW9YYSNY5XEHE187W", "01M9YJ7S9ZJS22N5QZYT3C328Z"],
+            # Also forecast the shed from the house's Solcast forecast, scaled hour by hour
+            "derive_from": "house",
             "colour": "#ee7fac",
         },
     ],
@@ -194,7 +196,18 @@ def _merge(base: Any, override: Any) -> Any:
         for key, value in override.items():
             out[key] = _merge(base.get(key), value) if key in base else copy.deepcopy(value)
         return out
+    if _is_id_list(base) and _is_id_list(override):
+        # Lists of things with ids (arrays, loads, devices): keep the saved list, and give
+        # each saved item any setting added since, from the default item with the same id
+        defaults = {item["id"]: item for item in base}
+        return [_merge(defaults[item["id"]], item) if item["id"] in defaults
+                else copy.deepcopy(item) for item in override]
     return copy.deepcopy(override)
+
+
+def _is_id_list(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(
+        isinstance(i, dict) and "id" in i for i in value)
 
 
 class Settings:

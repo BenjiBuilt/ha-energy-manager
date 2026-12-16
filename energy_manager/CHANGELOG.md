@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Shed forecast: as well as Forecast.Solar for its own panels, the shed is now forecast from Solcast's house forecast scaled hour by hour to what the shed actually makes. Solcast has months of history, so this works from day one; Forecast.Solar only covers today and tomorrow and needs saved forecasts to build a track record. The two are blended by how accurate each has been on days left out of the learning.
+- Corrections are only used when they beat the raw forecast.
+- Settings → Solar & forecast shows each method's weight, typical miss per day and raw bias. The forecast sensor shows the method per array.
+- History and Today compare actual solar with Energy Manager's own forecast.
+- Saved arrays, loads and devices pick up new settings added in updates.
+
 ## 0.4.2
 
 - Fixed: browsers kept old copies of the page scripts after an update. Script and style URLs now carry the version, so every update shows straight away.

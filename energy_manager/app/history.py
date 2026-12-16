@@ -205,7 +205,7 @@ class History:
             days_seen.add(when.date())
 
         # Forecast (what was predicted) per bucket
-        fc = self.forecaster.hourly(start, end, corrected=False)
+        fc = self.forecaster.hourly(start, end)  # what Energy Manager forecast
         for array_id, rows in fc.items():
             for row in rows:
                 if row["wh"] is None:

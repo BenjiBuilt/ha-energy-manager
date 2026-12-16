@@ -325,7 +325,7 @@ EM.pages.plan = {
       </div>
       <details class="panel plan-how" style="margin-top:14px"><summary>How this plan is worked out</summary>
         <ul>
-          <li><b>Solar forecast</b> comes from Solcast (house) and Forecast.Solar (shed), corrected hour by hour using how each array has actually performed.</li>
+          <li><b>Solar forecast</b>: the house uses Solcast. The shed uses two things: Forecast.Solar for its own panels, and Solcast's house forecast scaled hour by hour to what the shed actually makes (Solcast's weather is better, and it has months of history to learn from). They're blended by how accurate each has been; you can see the scores in Settings → Solar & forecast.</li>
           <li><b>Your usual use</b> is what the house normally draws at each hour (the typical value over the last two weeks), not counting the hot water and pool.${plan.summary && !plan.summary.baseline_ready ? " It's still being worked out, so a flat 400 W is used for now." : ""}</li>
           <li><b>Loads are planned the way Energy Manager runs them</b>: each starts as soon as there's enough spare solar, highest priority first. Whatever solar can't cover runs from the grid as late as possible before its deadline.</li>
           <li>Solar isn't quite free: using it means not selling it for ${fmtPrice(plan.slots[0]?.export_c)}.</li>

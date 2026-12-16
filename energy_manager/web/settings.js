@@ -79,6 +79,7 @@ const SOLAR = [
   ["energy", "Energy sensor (total)", "entity:sensor"],
   ["kwp", "Panels (kWp)", "num"],
   ["inverter_kw", "Inverter (kW)", "num"],
+  ["derive_from", "Also forecast it from another array's forecast", "select:none|house|shed", "Learns how this array compares with another array's forecast hour by hour. Useful when this array's own forecast is weak or short"],
 ];
 
 const DEVICE = [
@@ -216,11 +217,31 @@ EM.pages.settings = {
 
     if (tab === "solar") {
       let fcEntries = [];
+      let methods = {};
       try { fcEntries = await api("api/forecast-entries"); } catch (_) {}
+      try { methods = (await api("api/live")).forecast?.methods || {}; } catch (_) {}
+      const methodHtml = (id) => {
+        const m = methods[id];
+        if (!m) return `<div class="small muted">Accuracy appears after the first learning run.</div>`;
+        const w = m.weights || {};
+        const line = (name, label) => {
+          const sc = m[name];
+          if (!sc) return "";
+          const best = sc.uses_correction ? sc.corrected : sc.raw;
+          const raw = sc.raw;
+          return `<tr><td>${label}</td><td class="r">${Math.round((w[name] || 0) * 100)}%</td>
+            <td class="r">${best ? `${best.rmse_kwh} kWh` : "–"}</td><td class="r">${raw && name === "direct" ? `${raw.bias_kwh > 0 ? "+" : ""}${raw.bias_kwh} kWh` : "–"}</td>
+            <td class="r">${best ? best.days : 0}</td><td>${sc.uses_correction ? "learned correction" : "as forecast"}</td></tr>`;
+        };
+        return `<table class="t" style="margin-top:6px"><thead><tr><th>Method</th><th class="r">Weight now</th><th class="r">Typical miss per day</th><th class="r">Raw forecast bias</th><th class="r">Days scored</th><th></th></tr></thead><tbody>
+          ${line("direct", "This array's own forecast")}${m.derived ? line("derived", `Scaled from the ${esc(m.derived.from)} forecast`) : ""}</tbody></table>
+          <div class="small muted" style="margin-top:4px">Scored on days left out of the learning. Bias above zero means the raw forecast was too high.</div>`;
+      };
       body.innerHTML = s.solar.map((a, i) => `<div class="card" style="margin-bottom:16px"><div class="card-head"><span style="width:12px;height:12px;border-radius:3px;background:${EM.solarColour(i)}"></span><h2>${esc(a.name)} array</h2></div>
         <div class="form" data-array="${esc(a.id)}">${SOLAR.map((f) => fieldHtml(a.id, f, a)).join("")}</div>
         <div class="section-title">Forecasts for this array</div>
-        <div class="form">${fcEntries.map((e) => `<div class="field check"><label><input type="checkbox" data-fc="${esc(a.id)}" value="${esc(e.id)}" ${a.forecast_entries.includes(e.id) ? "checked" : ""}> ${esc(e.title)}</label></div>`).join("") || `<div class="muted">No forecast integrations found in Home Assistant.</div>`}</div></div>`).join("") +
+        <div class="form">${fcEntries.map((e) => `<div class="field check"><label><input type="checkbox" data-fc="${esc(a.id)}" value="${esc(e.id)}" ${a.forecast_entries.includes(e.id) ? "checked" : ""}> ${esc(e.title)}</label></div>`).join("") || `<div class="muted">No forecast integrations found in Home Assistant.</div>`}</div>
+        <div class="section-title">How well it's forecasting</div>${methodHtml(a.id)}</div>`).join("") +
         `${await datalists(SOLAR)}<div class="card"><div class="card-head"><h2>Forecast learning</h2></div><div class="form" id="f-fc">${[["learn", "Learn from actual output", "bool"], ["learn_days", "Days to learn from", "num"], ["min_factor", "Smallest correction", "num"], ["max_factor", "Largest correction", "num"]].map((f) => fieldHtml("fc", f, s.forecast)).join("")}</div>${bar("solar")}</div>`;
       $("#solar-save").onclick = async () => {
         const arrays = s.solar.map((a) => ({ ...readForm(body.querySelector(`[data-array="${a.id}"]`), a),

@@ -111,6 +111,8 @@ class AppState:
                             {**base, "unit_of_measurement": "kWh", "friendly_name":
                              "Energy Manager solar forecast today", "icon": "mdi:weather-sunny",
                              "remaining": summary["remaining_today"]["total"],
+                             **{f"{aid}_method": _method_text(m) for aid, m in
+                                (summary.get("methods") or {}).items()},
                              **{f"{k}_kwh": v for k, v in summary["today"].items() if k != "total"}})
             await self._pub("sensor.energy_manager_solar_forecast_tomorrow",
                             summary["tomorrow"]["total"],
@@ -151,6 +153,19 @@ class AppState:
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Forecast/plan refresh failed")
             await asyncio.sleep(900)
+
+
+def _method_text(m: dict) -> str:
+    """One line on how an array is forecast, for the sensor's attributes."""
+    w = m.get("weights") or {}
+    bits = []
+    for name, label in (("direct", "own forecast"), ("derived", f"scaled from {(m.get('derived') or {}).get('from', '')}")):
+        if w.get(name):
+            sc = m.get(name) or {}
+            best = sc.get("corrected") if sc.get("uses_correction") else sc.get("raw")
+            err = f", typical miss {best['rmse_kwh']} kWh/day over {best['days']} days" if best else ""
+            bits.append(f"{round(w[name] * 100)}% {label}{' (corrected)' if sc.get('uses_correction') else ''}{err}")
+    return "; ".join(bits) or "own forecast"
 
 
 async def run() -> None:
