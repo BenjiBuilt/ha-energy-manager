@@ -102,10 +102,10 @@ def test_capped_export_bonus_and_daily_credit():
 
 def test_incomplete_plans_say_what_is_missing():
     from app.tariff import draft_plans
-    zero, amber, flow = draft_plans()
-    missing = sim.plan_problems(zero)
-    assert "daily supply charge" in missing and "import rates" in missing
-    assert sim.plan_problems(amber) == [] and sim.plan_problems(flow) == []
+    assert all(sim.plan_problems(p) == [] for p in draft_plans())
+    missing = sim.plan_problems({"name": "x", "type": "tou", "bands": [{"name": "Peak", "c_kwh": None,
+                                                                       "start": "", "end": ""}]})
+    assert "daily supply charge" in missing and "import rates" in missing and "import times" in missing
     assert sim.plan_problems({"type": "wholesale"})[0].startswith("wholesale")
 
 
@@ -169,3 +169,44 @@ def test_clean_fills_in_the_shed_drops_jumps_and_removes_car_charging():
     assert all(abs(h.load - 1.0) < 0.01 for h in hours)  # car charging taken out
     assert info["car_history_removed_kwh"] == 2.3
     assert info["arrays_filled_in"][0]["ratio_midday"] == 0.5
+
+
+def test_capped_free_window_falls_through_to_the_next_rate():
+    plan = {
+        "name": "Sharer", "type": "tou", "supply_c_day": 100, "feed_in_c_kwh": 3,
+        "bands": [{"name": "Free", "c_kwh": 0, "start": "11:00", "end": "14:00", "cap_kwh_day": 24},
+                  {"name": "After cap", "c_kwh": 8.1, "start": "11:00", "end": "14:00"},
+                  {"name": "Peak", "c_kwh": 40, "start": "00:00", "end": "24:00"}],
+    }
+    p = sim.Pricer(plan)
+    t = datetime(2026, 1, 5, 11, tzinfo=TZ)
+    used = {}
+    cents, parts = p.import_split(t, 20, used)
+    assert cents == 0
+    cents, parts = p.import_split(t + timedelta(hours=1), 10, used)
+    assert abs(cents - 6 * 8.1) < 1e-6 and parts[0] == ("Free", 4, 0)
+    assert p.marginal_import_c(t + timedelta(hours=2), used) == 8.1
+    # the battery stops filling for free once the day's free kWh are gone
+    hours = year_of_hours(3, cloudy_every=1)
+    rows = sim.run(hours, p, sim.Battery(35.0, 10), 6.0)
+    day1 = [r for r in rows if r["t"].date() == hours[24].t.date() and 11 <= r["t"].hour < 14]
+    assert sum(r["imp"] for r in day1) <= 24.01
+
+
+def test_super_export_then_peak_feed_in_and_per_hour_credit():
+    plan = {
+        "name": "ZH", "type": "tou", "supply_c_day": 198, "feed_in_c_kwh": 0,
+        "bands": [{"name": "Peak", "c_kwh": 49.5, "start": "00:00", "end": "24:00"}],
+        "feed_in_bands": [{"name": "Super Export", "c_kwh": 10, "start": "18:00", "end": "21:00", "cap_kwh_day": 15},
+                          {"name": "Peak feed-in", "c_kwh": 2, "start": "16:00", "end": "23:00"}],
+        "daily_credits": [{"name": "ZEROHERO", "credit_c": 100, "start": "18:00", "end": "21:00",
+                           "max_import_kwh": 0.03, "per_hour": True}],
+    }
+    p = sim.Pricer(plan)
+    t = datetime(2026, 1, 5, 18, tzinfo=TZ)
+    cents, _ = p.export_value(t, 20, {})
+    assert abs(cents - (15 * 10 + 5 * 2)) < 1e-6
+    rows = [{"t": t + timedelta(hours=h), "imp": v, "exp": 0.0} for h, v in enumerate([0.02, 0.03, 0.02])]
+    assert sim.bill(rows, p)["credits_c"] == 100
+    rows[1]["imp"] = 0.05
+    assert sim.bill(rows, p)["credits_c"] == 0

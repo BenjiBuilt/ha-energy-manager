@@ -27,6 +27,7 @@ from typing import Any
 from .tariff import Band, Plan
 
 FREE_C = 0.5  # c/kWh at or below this counts as a free window
+EXPORT_MARGIN_C = 5.0  # only cycle the battery to export when it clears this per kWh
 
 
 @dataclass
@@ -72,63 +73,120 @@ def plan_problems(plan: dict) -> list[str]:
 
 
 class Pricer:
-    """Prices for one plan, with the per-day feed-in caps the plan has."""
+    """Prices for one plan, with the per-day kWh caps on its bands.
+
+    A capped band (e.g. "free for the first 50 kWh a day") prices only that many kWh
+    a day; the rest falls through to the next band that matches the time, as on the
+    bill. The same goes for capped feed-in bands, ending at the flat feed-in.
+    """
 
     def __init__(self, plan: dict):
         self.raw = plan
         clean = {k: v for k, v in plan.items() if k not in ("daily_credits",)}
         clean.setdefault("start", "2000-01-01")
         self.plan = Plan.from_dict(clean)
+        credits = plan.get("daily_credits") or []
         self.credits = [Band(name=c.get("name", "credit"), c_kwh=float(c["credit_c"]),
                              start=c["start"], end=c["end"], days=c.get("days") or [])
-                        for c in plan.get("daily_credits") or []]
-        self.credit_max = [float(c.get("max_import_kwh", 0.03)) for c in plan.get("daily_credits") or []]
+                        for c in credits]
+        self.credit_max = [float(c.get("max_import_kwh", 0.03)) for c in credits]
+        self.credit_per_hour = [bool(c.get("per_hour")) for c in credits]
         prices = sorted({b.c_kwh for b in self.plan.bands})
         self.min_c = prices[0] if prices else 0.0
         self.max_c = prices[-1] if prices else 0.0
         self.varies = len(prices) > 1
-
-        self._imp: dict[tuple, float] = {}
-        self._exp: dict[tuple, Band | None] = {}
+        self._ichain: dict[tuple, list[Band]] = {}
+        self._echain: dict[tuple, list[Band]] = {}
 
     @staticmethod
     def _key(t: datetime) -> tuple:
         return (t.weekday(), t.month, t.hour, t.minute)
 
-    def import_c(self, t: datetime) -> float:
+    def import_chain(self, t: datetime) -> list[Band]:
         key = self._key(t)
-        if key not in self._imp:
-            self._imp[key] = self.plan.import_c(t)
-        return self._imp[key]
+        if key not in self._ichain:
+            self._ichain[key] = [b for b in self.plan.bands if b.matches(t)]
+        return self._ichain[key]
 
-    def export_band(self, t: datetime) -> Band | None:
+    def export_chain(self, t: datetime) -> list[Band]:
         key = self._key(t)
-        if key not in self._exp:
-            self._exp[key] = next((b for b in self.plan.feed_in_bands if b.matches(t)), None)
-        return self._exp[key]
+        if key not in self._echain:
+            self._echain[key] = [b for b in self.plan.feed_in_bands if b.matches(t)]
+        return self._echain[key]
+
+    def import_c(self, t: datetime) -> float:
+        """The first kWh's price, ignoring caps."""
+        chain = self.import_chain(t)
+        if chain:
+            return chain[0].c_kwh
+        return self.plan.bands[-1].c_kwh if self.plan.bands else 0.0
+
+    @staticmethod
+    def _room(band: Band, t: datetime, used: dict) -> float:
+        if not band.cap_kwh_day:
+            return float("inf")
+        return max(band.cap_kwh_day - used.get((t.date(), band.name), 0.0), 0.0)
+
+    def _split(self, chain: list[Band], fallback: float, t: datetime, kwh: float,
+               used: dict, label: str = "Import") -> tuple[float, list[tuple[str, float, float]]]:
+        """Spread kwh down the chain; updates used in place. Returns (cents, parts)."""
+        cents, parts, left = 0.0, [], kwh
+        for band in chain:
+            if left <= 1e-12:
+                break
+            take = min(left, self._room(band, t, used))
+            if take <= 0:
+                continue
+            if band.cap_kwh_day:
+                used[(t.date(), band.name)] = used.get((t.date(), band.name), 0.0) + take
+            cents += take * band.c_kwh
+            parts.append((band.name, take, take * band.c_kwh))
+            left -= take
+        if left > 1e-12:
+            cents += left * fallback
+            parts.append((label, left, left * fallback))
+        return cents, parts
+
+    def _ifallback(self) -> float:
+        return self.plan.bands[-1].c_kwh if self.plan.bands else 0.0
+
+    def import_split(self, t: datetime, kwh: float, used: dict):
+        return self._split(self.import_chain(t), self._ifallback(), t, kwh, used)
 
     def export_value(self, t: datetime, kwh: float, used: dict) -> tuple[float, dict]:
-        """Credit (c) for exporting kwh at t, given band kWh already used today."""
-        band = self.export_band(t)
-        base = self.plan.feed_in_c_kwh
-        if band is None:
-            return kwh * base, used
-        if band.cap_kwh_day:
-            key = (t.date(), band.name)
-            room = max(band.cap_kwh_day - used.get(key, 0.0), 0.0)
-            at_band = min(kwh, room)
-            used = dict(used)
-            used[key] = used.get(key, 0.0) + at_band
-            return at_band * band.c_kwh + (kwh - at_band) * base, used
-        return kwh * band.c_kwh, used
+        """Credit (c) for exporting kwh at t; updates the day's capped-band use."""
+        cents, _ = self._split(self.export_chain(t), self.plan.feed_in_c_kwh or 0.0, t, kwh, used,
+                               "Feed-in")
+        return cents, used
+
+    def marginal_import_c(self, t: datetime, used: dict) -> float:
+        for band in self.import_chain(t):
+            if self._room(band, t, used) > 1e-6:
+                return band.c_kwh
+        return self._ifallback()
+
+    def room_at(self, t: datetime, used: dict, max_c: float) -> float:
+        """kWh that can still be bought this hour at max_c or less."""
+        room = 0.0
+        for band in self.import_chain(t):
+            if band.c_kwh > max_c + 1e-9:
+                break
+            room += self._room(band, t, used)
+        return room
 
     def marginal_export_c(self, t: datetime, used: dict) -> float:
-        band = self.export_band(t)
-        if band is None:
-            return self.plan.feed_in_c_kwh
-        if band.cap_kwh_day and used.get((t.date(), band.name), 0.0) >= band.cap_kwh_day - 1e-6:
-            return self.plan.feed_in_c_kwh
-        return band.c_kwh
+        for band in self.export_chain(t):
+            if self._room(band, t, used) > 1e-6:
+                return band.c_kwh
+        return self.plan.feed_in_c_kwh or 0.0
+
+    def export_room(self, t: datetime, used: dict) -> float:
+        """kWh left this hour at the first band's rate."""
+        for band in self.export_chain(t):
+            room = self._room(band, t, used)
+            if room > 1e-6:
+                return room
+        return float("inf")
 
 
 # ---------------------------------------------------------------- car
@@ -170,6 +228,7 @@ def add_car(hours: list[Hour], car: CarUse, pricer: "Pricer") -> list[Hour]:
         return _hhmm(d.get("leave", "07:00")) <= t.hour + 0.5 < back
 
     out = [Hour(h.t, h.load, h.solar, h.car_grid) for h in hours]
+    free_used: dict = {}  # a capped free window ("first 24 kWh a day") runs out
     level = cap * 0.6
     i, n = 0, len(out)
     while i < n:
@@ -195,8 +254,9 @@ def add_car(hours: list[Hour], car: CarUse, pricer: "Pricer") -> list[Hour]:
             spare = h.solar - h.load
             take = 0.0
             if price <= FREE_C:
-                take = min(kw, max(top - level, 0.0) / eff)
+                take = min(kw, max(top - level, 0.0) / eff, pricer.room_at(h.t, free_used, FREE_C))
                 out[k].car_grid += take
+                pricer.import_split(h.t, take, free_used)
             elif spare > 0.3:
                 take = min(spare, kw, max(top - level, 0.0) / eff)
                 out[k].load += take
@@ -235,7 +295,11 @@ def run(hours: list[Hour], pricer: Pricer, battery: Battery | None,
     n = len(hours)
     net = [h.load - h.solar for h in hours]
     imp_c = [pricer.import_c(h.t) for h in hours]
-    cheap = [pricer.varies and c <= pricer.min_c + 1e-6 for c in imp_c]
+    # cheap hours are only worth waiting for (and storing) if they beat the dear ones
+    # by more than the battery loses on the way through
+    rt = battery.rt_eff if battery else 0.9
+    worth_storing = pricer.varies and pricer.min_c / rt <= pricer.max_c - 3.0
+    cheap = [worth_storing and c <= pricer.min_c + 1e-6 for c in imp_c]
     limit = export_limit_kw if export_limit_kw and export_limit_kw > 0 else 1e9
     out: list[dict[str, Any]] = []
     if battery is None or battery.usable_kwh <= 0:
@@ -274,58 +338,62 @@ def run(hours: list[Hour], pricer: Pricer, battery: Battery | None,
             low = min(low, s)
         return low
 
+    iused: dict = {}  # capped import bands used today
     for i, h in enumerate(hours):
         x = net[i]
         imp = exp = 0.0
         flow = 0.0  # battery power used this hour (either way), kWh
         charge = 0.0
+        # cheap only while the cheap band still has room today (e.g. "first 24 kWh free")
+        cheap_now = cheap[i] and pricer.marginal_import_c(h.t, iused) <= pricer.min_c + 1e-6
         if x < 0:
             charge = min(-x, P, (cap - soc) / eff)
             soc += charge * eff
             flow += charge
             exp = -x - charge
         else:
-            if battery.grid_charge and cheap[i]:
+            if battery.grid_charge and cheap_now:
                 imp = x  # cheap grid: keep the battery for later
             else:
                 d = min(x, P, max(soc - reserve, 0.0) * eff)
                 soc -= d / eff
                 flow += d
                 imp = x - d
+        pricer.import_split(h.t, imp + h.car_grid, iused)
         # top up from the grid in cheap hours
-        if battery.grid_charge and cheap[i] and flow < P:
+        if battery.grid_charge and cheap_now and flow < P:
             if imp_c[i] <= FREE_C:
                 need = cap - soc
+                room = pricer.room_at(h.t, iused, FREE_C)
             else:
                 worth = imp_c[i] / battery.rt_eff < max(imp_c[i:i + 24])
                 low = projected_min(i, soc, stop_at_cheap=True)
                 need = max(reserve - low, 0.0) if worth else 0.0
-            g = min(P - flow, need / eff, (cap - soc) / eff)
+                room = pricer.room_at(h.t, iused, imp_c[i])
+            g = min(P - flow, need / eff, (cap - soc) / eff, room)
             if g > 0:
                 soc += g * eff
                 flow += g
                 imp += g
+                pricer.import_split(h.t, g, iused)
         # export stored energy when it pays
         if battery.export and flow < P and exp < limit and not cheap[i]:
             ex_c = pricer.marginal_export_c(h.t, used)
             # what the exported energy costs to put back: solar that would have been
             # exported anyway, or the cheapest grid energy before it's needed
-            refill_c = pricer.plan.feed_in_c_kwh
+            refill_c = pricer.plan.feed_in_c_kwh or 0.0
             if battery.grid_charge:
                 refill_c = min(refill_c, min(imp_c[i:i + 24]) / battery.rt_eff)
-            if ex_c * battery.rt_eff > refill_c + 0.5:
+            if ex_c * battery.rt_eff >= refill_c + EXPORT_MARGIN_C:
                 spare = projected_min(i, soc, stop_at_cheap=True) - reserve
                 e = min(max(spare, 0.0) * eff, P - flow, limit - exp)
-                band = pricer.export_band(h.t)
-                if band and band.cap_kwh_day:
-                    room = band.cap_kwh_day - used.get((h.t.date(), band.name), 0.0) - exp
-                    e = min(e, max(room, 0.0))
+                e = min(e, max(pricer.export_room(h.t, used) - exp, 0.0))
                 if e > 0.01:
                     soc -= e / eff
                     exp += e
         curtailed = max(exp - limit, 0.0)
         exp = min(exp, limit)
-        _, used = pricer.export_value(h.t, exp, used)
+        pricer.export_value(h.t, exp, used)
         out.append({"t": h.t, "imp": imp + h.car_grid, "exp": exp, "soc": soc, "curtailed": curtailed,
                     "solar_in": charge})
     return out
@@ -343,18 +411,19 @@ def bill(rows: list[dict[str, Any]], pricer: Pricer) -> dict[str, Any]:
     credit_window_import: dict[tuple, float] = defaultdict(float)
     demand_peak: dict[str, float] = defaultdict(float)
     plan = pricer.plan
+    iused: dict = {}
+    credit_hour_max: dict[tuple, float] = defaultdict(float)
     for r in rows:
         t = r["t"]
-        c = pricer.import_c(t)
-        cost = r["imp"] * c
+        cost, parts = pricer.import_split(t, r["imp"], iused)
         credit, used = pricer.export_value(t, r["exp"], used)
         imp_c += cost
         exp_c += credit
         imp_kwh += r["imp"]
         exp_kwh += r["exp"]
-        band = plan.import_band(t)
-        by_band[band.name if band else "Import"] += r["imp"]
-        band_cost[band.name if band else "Import"] += cost
+        for name, kwh, cents in parts:
+            by_band[name] += kwh
+            band_cost[name] += cents
         m = t.strftime("%Y-%m")
         by_month[m]["import_c"] += cost
         by_month[m]["export_c"] += credit
@@ -363,6 +432,7 @@ def bill(rows: list[dict[str, Any]], pricer: Pricer) -> dict[str, Any]:
         for k, cr in enumerate(pricer.credits):
             if cr.matches(t):
                 credit_window_import[(t.date(), k)] += r["imp"]
+                credit_hour_max[(t.date(), k)] = max(credit_hour_max[(t.date(), k)], r["imp"])
         if plan.in_demand_window(t):
             demand_peak[m] = max(demand_peak[m], r["imp"])
     supply = sum(plan.supply_c_day for _ in days)
@@ -371,7 +441,8 @@ def bill(rows: list[dict[str, Any]], pricer: Pricer) -> dict[str, Any]:
         for k, cr in enumerate(pricer.credits):
             if cr.days and day.weekday() not in cr.days:
                 continue
-            if credit_window_import.get((day, k), 0.0) <= pricer.credit_max[k]:
+            seen = credit_hour_max if pricer.credit_per_hour[k] else credit_window_import
+            if seen.get((day, k), 0.0) <= pricer.credit_max[k] + 1e-9:
                 credits += cr.c_kwh  # credit_c stored in c_kwh
                 by_month[day.strftime("%Y-%m")]["credits_c"] += cr.c_kwh
     demand = 0.0

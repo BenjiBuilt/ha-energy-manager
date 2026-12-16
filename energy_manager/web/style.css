@@ -570,3 +570,8 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--accent); animation: wi-spin .9s linear infinite; flex: none; }
 @keyframes wi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+.band-row.r7 { grid-template-columns: 1.3fr .7fr .7fr .7fr .8fr 1.4fr auto; }
+@media (max-width: 760px) { .band-row.r7 { grid-template-columns: 1fr 1fr; } }
+.input-pair { display: flex; gap: 6px; }
+.input-pair input { flex: 1; min-width: 0; }
+.input-pair select { width: auto; padding: 8px 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); }

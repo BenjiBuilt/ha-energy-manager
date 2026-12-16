@@ -356,9 +356,9 @@ function rowHtml(kind, b, i) {
   const times = `<div class="field"><label>From</label><input data-k="start" placeholder="HH:MM" value="${esc(b.start || "")}"></div>
     <div class="field"><label>Until</label><input data-k="end" placeholder="HH:MM" value="${esc(b.end || "")}"></div>`;
   const del = `<div class="field"><label>&nbsp;</label><button type="button" class="icon-btn" data-del="${kind}:${i}" title="Remove">✕</button></div>`;
-  if (kind === "bands") return `<div class="band-row" data-row="${kind}:${i}">${common}<div class="field"><label>c/kWh</label><input data-k="c_kwh" type="number" step="any" value="${val(b.c_kwh)}"></div>${times}<div class="field"><label>Days</label>${daySeg}</div>${del}</div>`;
+  if (kind === "bands") return `<div class="band-row r7" data-row="${kind}:${i}">${common}<div class="field"><label>c/kWh</label><input data-k="c_kwh" type="number" step="any" value="${val(b.c_kwh)}"></div>${times}<div class="field"><label>First kWh a day</label><input data-k="cap_kwh_day" type="number" step="any" placeholder="all" value="${val(b.cap_kwh_day)}"></div><div class="field"><label>Days</label>${daySeg}</div>${del}</div>`;
   if (kind === "feed_in_bands") return `<div class="band-row" data-row="${kind}:${i}">${common}<div class="field"><label>c/kWh</label><input data-k="c_kwh" type="number" step="any" value="${val(b.c_kwh)}"></div>${times}<div class="field"><label>First kWh a day (blank = all)</label><input data-k="cap_kwh_day" type="number" step="any" value="${val(b.cap_kwh_day)}"></div>${del}</div>`;
-  return `<div class="band-row" data-row="${kind}:${i}">${common}<div class="field"><label>Credit ($ a day)</label><input data-k="credit_c" data-scale="100" type="number" step="any" value="${b.credit_c === null || b.credit_c === undefined ? "" : b.credit_c / 100}"></div>${times}<div class="field"><label>If you import at most (kWh)</label><input data-k="max_import_kwh" type="number" step="any" value="${val(b.max_import_kwh ?? 0.03)}"></div>${del}</div>`;
+  return `<div class="band-row" data-row="${kind}:${i}">${common}<div class="field"><label>Credit ($ a day)</label><input data-k="credit_c" data-scale="100" type="number" step="any" value="${b.credit_c === null || b.credit_c === undefined ? "" : b.credit_c / 100}"></div>${times}<div class="field"><label>If you import at most (kWh)</label><div class="input-pair"><input data-k="max_import_kwh" type="number" step="any" value="${val(b.max_import_kwh ?? 0.03)}"><select data-k="per_hour"><option value="">in total</option><option value="1" ${b.per_hour ? "selected" : ""}>each hour</option></select></div></div>${del}</div>`;
 }
 
 function editPlan(id) {
@@ -382,7 +382,7 @@ function editPlan(id) {
         <div class="field"><label>Other credits ($ a year)</label><input data-pk="other_credits_yr" type="number" step="any" value="${val(plan.other_credits_yr)}"><div class="hint">e.g. VPP event payments. Taken off the yearly cost.</div></div>
       </div>
       <div class="section-title">Import prices</div>
-      <div class="small muted" style="margin:-4px 0 8px">The first matching row wins: put free and off-peak windows above the all-day peak rate. A free window is a row at 0 c/kWh.</div>
+      <div class="small muted" style="margin:-4px 0 8px">The first matching row wins: put free and off-peak windows above the all-day peak rate. A free window is a row at 0 c/kWh. If a row only covers the first so many kWh a day, the rest is priced by the next row that matches.</div>
       ${plan.bands.map((b, i) => rowHtml("bands", b, i)).join("")}
       <button type="button" class="btn small-btn" data-add="bands">Add import rate</button>
       <div class="section-title">Bonus feed-in</div>
@@ -433,6 +433,7 @@ function editPlan(id) {
     wrap.querySelectorAll("[data-row]").forEach((row) => {
       const [k, i] = row.dataset.row.split(":");
       const b = plan[k][+i];
+      row.querySelectorAll("select[data-k=per_hour]").forEach((el) => { b.per_hour = el.value === "1"; });
       row.querySelectorAll("input[data-k]").forEach((el) => {
         const key = el.dataset.k;
         if (el.type === "number") b[key] = el.value === "" ? null : +el.value * (+el.dataset.scale || 1);

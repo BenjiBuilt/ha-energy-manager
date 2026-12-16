@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- Battery & plans: 10 Energex plans added from the government's plan data (16 Dec 2026):
+  - Origin Battery Earner (formerly Battery Starter), Battery Charge and Solar Sharer
+  - GloBird ZEROHERO, FOUR4FREE and EASYEV
+  - OVO The EV Plan and The Free 4 Plan, each with prices for both the time-of-use and the flat network tariff
+- Plans can cap a rate to the first so many kWh a day (free windows, export bonuses). The rest is priced by the next matching rate, as on the bill.
+- Daily credits can be judged hour by hour (ZEROHERO: 0.03 kWh or less in each hour 6–9 pm).
+- Battery rules:
+  - it only waits for cheap hours, and only charges from the grid in them, when they beat the dear hours by more than the battery loses
+  - it only exports stored energy when that clears 5c/kWh over refilling it
+  - free windows stop filling the battery or the car once the day's free kWh are used up
+
 ## 0.6.2
 
 - Battery & plans: the saving total under "Where the saving comes from" matches the headline exactly.

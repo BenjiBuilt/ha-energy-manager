@@ -191,33 +191,11 @@ def default_plans() -> list[dict]:
 
 
 def draft_plans() -> list[dict]:
-    """Plans Ben looked at for the battery (Nov 2026 chat). Rates still to come from
-    the Energex price fact sheets, so they show as incomplete until filled in."""
-    return [
-        {
-            "id": "globird-zerohero",
-            "name": "GloBird ZEROHERO",
-            "retailer": "GloBird",
-            "type": "tou",
-            "supply_c_day": None,
-            "bands": [
-                {"name": "Free", "c_kwh": 0, "start": "", "end": ""},
-                {"name": "Peak", "c_kwh": None, "start": "", "end": ""},
-                {"name": "Off-peak", "c_kwh": None, "start": "", "end": ""},
-            ],
-            "feed_in_c_kwh": None,
-            "feed_in_bands": [
-                {"name": "Super Export", "c_kwh": 10, "start": "18:00", "end": "21:00", "cap_kwh_day": 15},
-            ],
-            "daily_credits": [
-                {"name": "ZEROHERO credit", "credit_c": 100, "start": "", "end": "", "max_import_kwh": 0.03},
-            ],
-            "other_credits_yr": 0,
-            "notes": "Free 3-hour midday window (up to 50 kWh a day). $1 a day if you import under "
-                     "0.03 kWh in the 2-hour evening peak. Super Export 10c on the first 15 kWh "
-                     "exported 6–9 pm (Sept 2026 data). Needs the fact sheet for import rates, "
-                     "window times, supply and the normal feed-in.",
-        },
+    """Plans to compare on the Battery & plans page (Energex, Dec 2026)."""
+    import copy
+
+    from .plan_library import SEQ_PLANS
+    return copy.deepcopy(SEQ_PLANS) + [
         {
             "id": "amber-battery-solar",
             "name": "Amber Battery + Solar",
