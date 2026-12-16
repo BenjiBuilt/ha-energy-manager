@@ -122,7 +122,7 @@ function drawHero(r) {
     <div class="wi-head">
       <div>
         <h2 class="wi-title">What a battery would save you</h2>
-        <div class="sub">Your last year, replayed hour by hour with the battery in place. Figures are per year on <b>${esc(r.plan.name)}</b>.</div>
+        <div class="sub">Your last year, replayed hour by hour with the battery in place. Figures are per year on <b>${esc(r.plan.name)}</b>${r.car_kwh_week ? `, with Tessy charging ${Math.round(r.car_kwh_week)} kWh a week` : ", without the car"}.</div>
       </div>
       <span class="wi-status muted small" id="wi-status"></span>
     </div>
@@ -147,7 +147,7 @@ function drawHero(r) {
       <div class="wi-more-body">
         <div class="field"><label>Backup reserve (%)</label><input type="number" min="0" max="80" step="5" id="wi-res" value="${p.reserve_pct ?? 10}"><div class="hint">Never used for the house, kept for outages</div></div>
         <div class="field"><label>Round-trip efficiency (%)</label><input type="number" min="70" max="100" step="1" id="wi-eff" value="${p.rt_eff ?? 90}"></div>
-        <div class="field"><label>Car charging per week (kWh)</label><input type="number" min="0" step="1" id="wi-car" value="${s.car_kwh_week ?? ""}" placeholder="${r.car_kwh_week_measured ? `measured: ${Math.round(r.car_kwh_week_measured)}` : "0"}"><div class="hint">${r.car_kwh_week_measured ? `Tessy has used about ${Math.round(r.car_kwh_week_measured)} kWh a week lately. Leave blank to use that.` : "From the wall. 0 leaves the car out."}</div></div>
+        <div class="field"><label>Car charging per week (kWh)</label><input type="number" min="0" step="1" id="wi-car" value="${s.car_kwh_week ?? ""}" placeholder="${r.car_kwh_week_measured ? `measured: ${Math.round(r.car_kwh_week_measured)}` : "0"}"><div class="hint">${r.car_kwh_week_measured ? `Tessy has used about ${Math.round(r.car_kwh_week_measured)} kWh a week over the last ${r.info.car_measured_days} days${r.info.car_measured_days < 14 ? " (only a few days so far, so it's rough)" : ""}. Leave blank to use that.` : "From the wall. 0 leaves the car out."}</div></div>
         <div class="field check"><label><input type="checkbox" id="wi-gc" ${p.grid_charge !== false ? "checked" : ""}> Top up from the grid in the cheapest hours when a short day is coming</label></div>
         <div class="field check"><label><input type="checkbox" id="wi-ex" ${p.export !== false ? "checked" : ""}> Sell stored energy when a bonus feed-in rate pays more than refilling</label></div>
       </div>
@@ -314,7 +314,7 @@ function drawPlans(r) {
   const ranked = [...r.plans].sort((a, b) => (a.missing.length - b.missing.length) || ((a[key] ?? 1e12) - (b[key] ?? 1e12)));
   const bestId = ranked.find((x) => !x.missing.length)?.id;
   $("#wi-plans").innerHTML = `
-    <div class="card-head"><h2>Energy plans compared</h2><span class="sub">every plan costed on the same year, car included${bat ? `, with and without ${esc(sizeName)}` : ""}</span><span class="spacer"></span><button class="btn" id="wi-add">Add a plan</button></div>
+    <div class="card-head"><h2>Energy plans compared</h2><span class="sub">every plan costed on the same year${r.car_kwh_week ? `, car at ${Math.round(r.car_kwh_week)} kWh a week` : ""}${bat ? `, with and without ${esc(sizeName)}` : ""}</span><span class="spacer"></span><button class="btn" id="wi-add">Add a plan</button></div>
     <div class="table-wrap"><table class="t wi-plans">
       <thead><tr><th>Plan</th><th class="r">No battery</th>${bat ? `<th class="r">With ${esc(sizeName)}</th>` : ""}<th class="r">vs ${esc(current?.name || "current")}</th><th></th></tr></thead>
       <tbody>${ranked.map((x) => {

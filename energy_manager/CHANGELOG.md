@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Battery & plans: the car's weekly use is measured once it has 3 days of data (it says when that's still rough), and the page says whether the car is included.
+
 ## 0.6.0
 
 - New **Battery & plans** page: replays the last 12 months hour by hour with a battery in place.

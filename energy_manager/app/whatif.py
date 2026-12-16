@@ -81,7 +81,9 @@ class WhatIf:
                 _LOGGER.warning("Car charging history unavailable: %s", err)
         info: dict[str, Any] = {}
         hours = clean(stats, car_stats, site, arrays, car, start, end, tz, info)
+        self._car_days = 0
         info["car_kwh_week_measured"] = await self._car_week(car, end, tz)
+        info["car_measured_days"] = self._car_days
         return hours, info
 
     async def _car_week(self, car: dict, end: datetime, tz: ZoneInfo) -> float | None:
@@ -94,11 +96,12 @@ class WhatIf:
         except Exception:  # noqa: BLE001
             return None
         rows = [r for r in stats.get(car["battery"], []) if r.get("mean") is not None]
-        if len(rows) < 24 * 7:
+        if len(rows) < 24 * 3:
             return None
         drop = sum(max(a["mean"] - b["mean"], 0.0) for a, b in zip(rows, rows[1:]))
         weeks = len(rows) / (24 * 7)
         kwh = drop / 100 * float(car.get("capacity_kwh", 60)) / weeks
+        self._car_days = round(len(rows) / 24)
         return round(kwh / float(car.get("efficiency", 0.9) or 0.9), 1)
 
     # ------------------------------------------------------------ scenarios
