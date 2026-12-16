@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- New Now page: power flow with moving dots and rings showing where solar and home power come from, a "using now" list, a spare-solar gauge marking where each load starts, a 24-hour price ribbon, load tiles with daily-minimum rings (old automation vs app in shadow mode), and today's totals with a power chart.
+- Darker blue theme to match the wall-tablet dashboards.
+- Tablet mode: open the panel as `/2b36198d_energy_manager?tablet=1` to get a bottom navigation bar matching the tablet dashboards.
+
 ## 0.1.0
 
 First version, for shadow-mode testing.

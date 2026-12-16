@@ -1,0 +1,367 @@
+/* Energy Manager — the Now page: live power flow, spare-solar gauge, price, loads and today. */
+"use strict";
+
+(() => {
+const EM = window.EM;
+const { $, esc, api, fmtW, fmtC, fmtPct, fmtH, fmtPrice } = EM;
+EM.pages = EM.pages || {};
+
+const MODE_LABELS = { auto: "Auto", on: "On", off: "Off", boost: "Boost" };
+const CAR_MODES = { off: "Off", solar: "Solar", solar_min: "Top-up", fast: "Fast" };
+const STATUS = {
+  running: ["Running", "good"], waiting: ["Waiting", ""], protected: ["Guarantee", "warn"], off: ["Off hours", ""],
+  manual: ["Manual", "accent"], unavailable: ["Unavailable", "bad"], idle: ["Idle", ""],
+};
+
+// small client cache so slower data isn't refetched every 5 s
+const cache = {};
+async function cached(url, ttl) {
+  const hit = cache[url];
+  if (hit && Date.now() - hit.t < ttl) return hit.v;
+  const v = await api(url);
+  cache[url] = { t: Date.now(), v };
+  return v;
+}
+
+// ---------------------------------------------------------------- svg helpers
+const kw = (w) => (w === null || w === undefined ? "–" : Math.abs(w) >= 1000 ? (w / 1000).toFixed(Math.abs(w) >= 10000 ? 1 : 2) : String(Math.round(w)));
+const unit = (w) => (w !== null && w !== undefined && Math.abs(w) >= 1000 ? "kW" : "W");
+const iconAt = (key, x, y, size, colour) => EM.iconFor(key).replace("<svg ", `<svg x="${x}" y="${y}" width="${size}" height="${size}" style="color:${colour}" `);
+
+/** Ring made of segments [{v, colour}] out of `total`, drawn clockwise from 12 o'clock. */
+function ring(cx, cy, r, segs, total, width = 6) {
+  const C = 2 * Math.PI * r;
+  let out = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--track)" stroke-width="${width}"/>`;
+  let acc = 0;
+  const shown = segs.filter((s) => s.v > 0);
+  const gap = shown.length > 1 ? 3 : 0;
+  shown.forEach((s) => {
+    const len = Math.max((Math.min(s.v, total) / total) * C - gap, 0);
+    out += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.colour}" stroke-width="${width}" stroke-linecap="round"
+      stroke-dasharray="${len.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>`;
+    acc += len + gap;
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------- power flow
+function flowModel(live) {
+  const solarW = Math.max(live.solar_w || 0, 0);
+  const g = live.grid_w;
+  const imp = g !== null ? Math.max(g, 0) : 0;
+  const exp = g !== null ? Math.max(-g, 0) : 0;
+  const house = live.house_w || 0;
+  return { solarW, imp, exp, house, solarToHome: Math.max(solarW - exp, 0), grid: g };
+}
+
+function particleCount(w) { return w < 15 ? 0 : w < 600 ? 1 : w < 2000 ? 2 : w < 4500 ? 3 : 4; }
+function particleDur(w) { return Math.max(1.1, 3.6 - Math.log10(Math.max(w, 10)) * 0.62).toFixed(1); }
+
+function flowSvg(live, m) {
+  const W = 520, H = 400, R = 58;
+  const S = { x: 260, y: 78 }, G = { x: 84, y: 300 }, Hm = { x: 436, y: 300 };
+  const paths = {
+    s2h: `M${S.x + 40},${S.y + 44} Q ${Hm.x - 20},${S.y + 70} ${Hm.x - 22},${Hm.y - R - 6}`,
+    s2g: `M${S.x - 40},${S.y + 44} Q ${G.x + 20},${S.y + 70} ${G.x + 22},${G.y - R - 6}`,
+    g2h: `M${G.x + R + 6},${G.y} L${Hm.x - R - 6},${Hm.y}`,
+  };
+  const flows = [
+    { id: "s2h", w: m.solarToHome, colour: "var(--solar-1)" },
+    { id: "s2g", w: m.exp, colour: "var(--export)" },
+    { id: "g2h", w: m.imp, colour: "var(--grid)" },
+  ];
+  let s = `<svg viewBox="0 0 ${W} ${H}" class="flow-svg" role="img" aria-label="Power flow"><defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    ${Object.entries(paths).map(([k, d]) => `<path id="fp-${k}" d="${d}"/>`).join("")}</defs>`;
+  flows.forEach((f) => {
+    const on = f.w >= 15;
+    s += `<path d="${paths[f.id]}" fill="none" stroke="${on ? f.colour : "var(--track)"}" stroke-opacity="${on ? 0.35 : 1}" stroke-width="${on ? 3 : 2}" stroke-linecap="round"/>`;
+    const n = particleCount(f.w), dur = particleDur(f.w);
+    for (let i = 0; i < n; i++) {
+      s += `<circle r="4.5" fill="${f.colour}" filter="url(#glow)"><animateMotion dur="${dur}s" repeatCount="indefinite" begin="${((i * dur) / n).toFixed(2)}s" calcMode="linear"><mpath href="#fp-${f.id}"/></animateMotion></circle>`;
+    }
+    if (on) {
+      const mid = { s2h: [S.x + 128, S.y + 92], s2g: [S.x - 128, S.y + 92], g2h: [(G.x + Hm.x) / 2, G.y - 12] }[f.id];
+      s += `<text class="flow-lbl" x="${mid[0]}" y="${mid[1]}" text-anchor="middle" data-f="${f.id}">${fmtW(f.w, 1)}</text>`;
+    }
+  });
+  // Solar: ring split by array
+  const arrays = live.solar || [];
+  const kwpTotal = arrays.reduce((a, x) => a + (x.kwp || 0), 0) * 1000 || 10000;
+  s += `<g class="fnode"><circle cx="${S.x}" cy="${S.y}" r="${R - 9}" class="fnode-bg"/>
+    ${ring(S.x, S.y, R, arrays.map((a, i) => ({ v: Math.max(a.w || 0, 0), colour: EM.solarColour(i) })), Math.max(kwpTotal * 0.8, m.solarW))}
+    ${iconAt("sun", S.x - 11, S.y - 36, 22, "var(--solar-1)")}
+    <text class="fval" x="${S.x}" y="${S.y + 10}" text-anchor="middle" data-v="solar">${kw(m.solarW)}<tspan class="funit"> ${unit(m.solarW)}</tspan></text>
+    <text class="fname" x="${S.x}" y="${S.y + 28}" text-anchor="middle">Solar</text></g>`;
+  // Grid
+  const gridCol = m.imp > m.exp ? "var(--grid)" : m.exp > 15 ? "var(--export)" : "var(--ink-3)";
+  s += `<g class="fnode"><circle cx="${G.x}" cy="${G.y}" r="${R - 9}" class="fnode-bg"/>
+    ${ring(G.x, G.y, R, [{ v: m.imp || m.exp, colour: gridCol }], 8000)}
+    ${iconAt("grid", G.x - 11, G.y - 36, 22, gridCol)}
+    <text class="fval" x="${G.x}" y="${G.y + 10}" text-anchor="middle" data-v="grid">${m.grid === null ? "–" : kw(Math.abs(m.grid))}<tspan class="funit"> ${unit(m.grid)}</tspan></text>
+    <text class="fname" x="${G.x}" y="${G.y + 28}" text-anchor="middle" data-v="gridname">${m.grid === null ? "No data" : m.imp > 15 ? "Buying" : m.exp > 15 ? "Selling" : "Grid"}</text></g>`;
+  // Home: ring split by source
+  s += `<g class="fnode"><circle cx="${Hm.x}" cy="${Hm.y}" r="${R - 9}" class="fnode-bg"/>
+    ${ring(Hm.x, Hm.y, R, [{ v: m.solarToHome, colour: "var(--solar-1)" }, { v: m.imp, colour: "var(--grid)" }], Math.max(m.house, 1))}
+    ${iconAt("home", Hm.x - 11, Hm.y - 36, 22, "var(--home)")}
+    <text class="fval" x="${Hm.x}" y="${Hm.y + 10}" text-anchor="middle" data-v="home">${kw(m.house)}<tspan class="funit"> ${unit(m.house)}</tspan></text>
+    <text class="fname" x="${Hm.x}" y="${Hm.y + 28}" text-anchor="middle">Home</text></g>`;
+  // array labels under the solar node
+  s += `<text class="flow-sub" x="${S.x}" y="${S.y + R + 20}" text-anchor="middle" data-v="arrays">${arrays.map((a) => `${esc(a.name)} ${fmtW(a.w, 1)}`).join("  ·  ")}</text>`;
+  return s + "</svg>";
+}
+
+function flowSignature(m) {
+  return [m.solarToHome, m.exp, m.imp].map((w) => `${particleCount(w)}:${w >= 15 ? particleDur(w) : 0}`).join("|");
+}
+
+function usingNow(live) {
+  const rows = [];
+  (live.engine.loads || []).forEach((l) => rows.push({ name: l.name, icon: l.icon, w: l.actual_on && l.heating !== false ? (l.power_w ?? l.rated_power_w ?? 0) : 0, managed: true }));
+  const car = live.engine.car || {};
+  rows.push({ name: EM.state.settings?.car?.name || "Car", icon: "car", w: car.charging_w || 0, managed: true });
+  const ac = (live.devices || []).filter((d) => d.icon === "ac");
+  (live.devices || []).filter((d) => d.icon !== "ac").forEach((d) => rows.push({ name: d.name, icon: d.icon, w: d.w || 0 }));
+  if (ac.length) rows.push({ name: "Air-con", icon: "ac", w: ac.reduce((a, d) => a + (d.w || 0), 0), sub: ac.filter((d) => (d.w || 0) > 30).map((d) => d.name.replace(/ ?(air-?con|ac)$/i, "")).join(", ") });
+  const listed = rows.reduce((a, r) => a + r.w, 0);
+  rows.push({ name: "Everything else", icon: "other", w: Math.max((live.house_w || 0) - listed, 0) });
+  rows.sort((a, b) => b.w - a.w);
+  const max = Math.max(live.house_w || 0, ...rows.map((r) => r.w), 1);
+  return `<div class="using">${rows.map((r) => `<div class="using-row ${r.w > 15 ? "on" : "idle"}">
+      <span class="using-ico">${EM.iconFor(r.icon)}</span>
+      <span class="using-name">${esc(r.name)}${r.managed ? '<i class="managed-dot" title="Managed by Energy Manager"></i>' : ""}${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</span>
+      <span class="using-bar"><span style="width:${Math.max((r.w / max) * 100, r.w > 15 ? 2 : 0)}%"></span></span>
+      <span class="using-val">${r.w > 15 ? fmtW(r.w, 1) : "Off"}</span></div>`).join("")}</div>`;
+}
+
+// ---------------------------------------------------------------- spare-solar gauge
+function gauge(live) {
+  const spare = live.engine.snapshot?.base_spare_avg_w;
+  const loads = (EM.state.settings?.loads || []).filter((l) => l.start_spare_w);
+  const maxT = Math.max(...loads.map((l) => l.start_spare_w), 1000);
+  const max = Math.ceil((Math.max(maxT * 1.35, spare || 0) / 1000)) * 1000;
+  const W = 300, H = 178, cx = 150, cy = 150, r = 118, sw = 16;
+  const pt = (f, rr = r) => { const a = Math.PI * (1 - f); return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)]; };
+  const arc = (f0, f1, rr = r) => { const [x0, y0] = pt(f0, rr), [x1, y1] = pt(f1, rr); return `M${x0.toFixed(1)},${y0.toFixed(1)} A${rr},${rr} 0 ${f1 - f0 > 0.5 ? 1 : 0} 1 ${x1.toFixed(1)},${y1.toFixed(1)}`; };
+  const f = spare === null || spare === undefined ? 0 : Math.min(Math.max(spare / max, 0), 1);
+  let s = `<svg viewBox="0 0 ${W} ${H}" class="gauge-svg" role="img" aria-label="Spare solar">
+    <defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="var(--solar-1)" stop-opacity=".55"/><stop offset="1" stop-color="var(--solar-1)"/></linearGradient></defs>
+    <path d="${arc(0, 1)}" fill="none" stroke="var(--track)" stroke-width="${sw}" stroke-linecap="round"/>
+    ${f > 0.005 ? `<path d="${arc(0, Math.max(f, 0.01))}" fill="none" stroke="url(#gg)" stroke-width="${sw}" stroke-linecap="round"/>` : ""}`;
+  loads.forEach((l) => {
+    const tf = Math.min(l.start_spare_w / max, 1);
+    const [x0, y0] = pt(tf, r - sw / 2 - 3), [x1, y1] = pt(tf, r + sw / 2 + 3);
+    const [lx, ly] = pt(tf, r + sw / 2 + 16);
+    const met = (spare || 0) >= l.start_spare_w;
+    s += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${met ? "var(--ink)" : "var(--ink-3)"}" stroke-width="2.5" stroke-linecap="round"/>
+      ${iconAt(l.icon, lx - 9, ly - 9, 18, met ? "var(--ink)" : "var(--ink-3)")}`;
+  });
+  const importing = spare !== null && spare !== undefined && spare < 0;
+  const dark = (live.solar_w || 0) < 50;
+  s += `<text x="${cx}" y="${cy - 30}" text-anchor="middle" class="g-val">${spare === null || spare === undefined || dark ? "0" : importing ? kw(-spare) : kw(spare)}<tspan class="g-unit"> ${dark ? "W" : unit(spare)}</tspan></text>
+    <text x="${cx}" y="${cy - 6}" text-anchor="middle" class="g-lbl">${dark ? "no solar right now" : importing ? "short of solar" : "spare solar"}</text>
+    <text x="${cx - r}" y="${cy + 22}" text-anchor="middle" class="tick">0</text><text x="${cx + r}" y="${cy + 22}" text-anchor="middle" class="tick">${max / 1000} kW</text></svg>`;
+  // one-line explanation
+  const running = (live.engine.loads || []).filter((l) => l.decision_on).map((l) => l.name);
+  const next = loads.filter((l) => !(live.engine.loads || []).find((x) => x.id === l.id && x.decision_on)).sort((a, b) => a.priority - b.priority)[0];
+  let line = running.length ? `${running.join(" and ")} ${running.length > 1 ? "are" : "is"} running.` : "Nothing managed is running.";
+  if (next) line += ` ${next.name} starts at ${fmtW(next.start_spare_w, 1)}.`;
+  return s + `<div class="gauge-note">${esc(line)}</div>`;
+}
+
+// ---------------------------------------------------------------- price
+function priceCard(live, plan) {
+  const t = live.tariff;
+  const slots = (plan?.slots || []).slice(0, 24);
+  const lo = Math.min(...slots.map((x) => x.import_c), t.import_c), hi = Math.max(...slots.map((x) => x.import_c), t.import_c);
+  const cheap = t.import_c <= lo + 0.01;
+  const ribbon = slots.length ? `<div class="ribbon">${slots.map((x, i) => {
+      const fr = hi > lo ? (x.import_c - lo) / (hi - lo) : 0;
+      const d = new Date(x.t);
+      return `<div class="rb" title="${EM.time(x.t)} · ${fmtPrice(x.import_c)} ${esc(x.band)}" style="--f:${(0.25 + fr * 0.75).toFixed(2)}">${d.getHours() % 6 === 0 && i > 0 ? `<span>${d.toLocaleTimeString("en-AU", { hour: "numeric" }).replace(" ", "")}</span>` : ""}</div>`;
+    }).join("")}</div><div class="ribbon-key"><span>Now</span><span>next 24 h</span></div>` : "";
+  return `<div class="price-top">
+      <div><div class="price-big">${fmtPrice(t.import_c)}<small>/kWh</small></div>
+      <div class="muted">${esc(t.band || "Import")}${t.next ? ` until ${EM.time(t.next.t)}, then ${fmtPrice(t.next.import_c)}` : ""}</div></div>
+      <span class="chip ${cheap ? "good" : "warn"}">${cheap ? "Cheap now" : "Peak price"}</span>
+    </div>${ribbon}
+    <div class="price-foot"><span>Selling earns <b>${fmtPrice(t.export_c)}</b></span><span>${esc(t.plan || "")}</span></div>`;
+}
+
+// ---------------------------------------------------------------- tiles
+function modeSeg(id, mode, boosting, modes) {
+  return `<div class="seg seg-wide" role="group" aria-label="Mode">${Object.entries(modes).map(([k, v]) =>
+    `<button data-load="${esc(id)}" data-mode="${k}" class="${(k === "boost" ? boosting : k === mode && !boosting) ? "on" : ""} ${k === "boost" ? "boost" : ""}">${v}</button>`).join("")}</div>`;
+}
+
+function loadTile(l, shadow) {
+  const boosting = !!l.boost_until;
+  const runtime = shadow ? l.runtime_virtual_h : l.runtime_actual_h;
+  const need = l.daily_min_h || 0;
+  const [statusText, statusTone] = STATUS[l.status] || [l.status, ""];
+  const on = l.actual_on;
+  const hot = l.tank_full_until && new Date(l.tank_full_until) > new Date();
+  const drawing = on && l.heating !== false;
+  const ringSvg = need ? `<svg viewBox="0 0 96 96" class="tile-ring">
+      ${ring(48, 48, 40, [{ v: l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
+      ${shadow ? `<circle cx="48" cy="48" r="29" fill="none" stroke="var(--track)" stroke-width="4"/>${ring(48, 48, 29, [{ v: l.runtime_virtual_h, colour: "var(--shadow-tint)" }], need, 4).replace(/<circle[^>]*var\(--track\)[^>]*\/>/, "")}` : ""}
+      <text x="48" y="48" text-anchor="middle" class="ring-val">${runtime >= need ? "✓" : runtime.toFixed(1)}</text>
+      <text x="48" y="63" text-anchor="middle" class="ring-sub">${runtime >= need ? "done" : `of ${need} h`}</text></svg>` : "";
+  return `<div class="tile ${drawing ? "is-on" : ""}">
+    <div class="tile-head">
+      <span class="tile-ico ${drawing ? "on" : ""}">${EM.iconFor(l.icon)}</span>
+      <div class="tile-title"><div class="tile-name">${esc(l.name)}</div>
+        <div class="tile-state">${l.actual_on === null ? "Switch unavailable" : on ? (hot ? "On · tank is hot" : `On · ${fmtW(l.power_w ?? l.rated_power_w, 1)}`) : "Off"}</div></div>
+      <span class="chip ${statusTone}">${statusText}</span>
+    </div>
+    <div class="tile-body">
+      ${ringSvg}
+      <div class="tile-text">
+        <div class="tile-reason">${esc(l.reason)}</div>
+        ${need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
+        ${shadow ? `<div class="tile-meta"><span class="key-dot" style="background:var(--home)"></span>Ran ${fmtH(l.runtime_actual_h)} <span class="key-dot" style="background:var(--shadow-tint)"></span>App ${fmtH(l.runtime_virtual_h)} · ${l.agree ? '<span class="agree">agrees now</span>' : `<span class="disagree">app says ${l.decision_on ? "on" : "off"}</span>`}</div>` : ""}
+      </div>
+    </div>
+    ${modeSeg(l.id, l.mode, boosting, MODE_LABELS)}
+  </div>`;
+}
+
+function carTile(car) {
+  const cfg = EM.state.settings?.car || {};
+  const soc = car.soc === null || car.soc === undefined ? null : Math.round(car.soc);
+  const limit = car.limit || 100;
+  const charging = car.charging_w > 50;
+  const minSoc = cfg.min_soc || 0;
+  const svg = soc !== null ? `<svg viewBox="0 0 96 96" class="tile-ring">
+      ${ring(48, 48, 40, [{ v: soc, colour: soc < minSoc ? "var(--serious)" : "var(--home)" }], 100, 8)}
+      ${(() => { const a = (limit / 100) * 2 * Math.PI - Math.PI / 2; return `<line x1="${48 + 33 * Math.cos(a)}" y1="${48 + 33 * Math.sin(a)}" x2="${48 + 47 * Math.cos(a)}" y2="${48 + 47 * Math.sin(a)}" stroke="var(--ink-2)" stroke-width="2.5" stroke-linecap="round"/>`; })()}
+      <text x="48" y="50" text-anchor="middle" class="ring-val">${soc}%</text>
+      <text x="48" y="64" text-anchor="middle" class="ring-sub">${car.range_km ? `${Math.round(car.range_km)} km` : ""}</text></svg>` : "";
+  const watch = car.status === "watch";
+  return `<div class="tile ${charging ? "is-on" : ""}">
+    <div class="tile-head">
+      <span class="tile-ico ${charging ? "on" : ""}">${EM.icons.car}</span>
+      <div class="tile-title"><div class="tile-name">${esc(cfg.name || "Car")}</div>
+      <div class="tile-state">${car.home === false ? "Away" : car.plugged ? (charging ? `Charging · ${fmtW(car.charging_w, 1)}` : "Plugged in") : "Not plugged in"}</div></div>
+      <span class="chip ${watch ? "" : "good"}">${watch ? "Watching" : esc(car.status)}</span>
+    </div>
+    <div class="tile-body">${svg}
+      <div class="tile-text"><div class="tile-reason">${esc(car.reason.replace(/^Watching only: /, ""))}</div>
+      ${car.plan ? `<div class="tile-meta">${esc(car.plan)}</div>` : `<div class="tile-meta">Limit ${Math.round(limit)}% · top-up minimum ${minSoc}%</div>`}
+      ${watch ? `<div class="tile-meta muted">Charging control starts with the Sigenergy charger.</div>` : ""}</div>
+    </div>
+    ${modeSeg("car", cfg.mode, false, CAR_MODES)}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- today strip
+function todayKpis(t, fc) {
+  if (!t) return "";
+  const fcTotal = fc?.today?.total;
+  const pct = fcTotal ? Math.min((t.solar || 0) / fcTotal, 1) : null;
+  return `<div class="mini-kpis">
+    <div class="mini"><span class="mini-l"><i style="background:var(--solar-1)"></i>Solar</span><b>${EM.fmtKWhShort(t.solar)}</b><small>kWh${fcTotal ? ` of ${EM.fmtKWhShort(fcTotal)}` : ""}</small>
+      ${pct !== null ? `<div class="bar thin"><span style="width:${pct * 100}%;background:var(--solar-1)"></span></div>` : ""}</div>
+    <div class="mini"><span class="mini-l"><i style="background:var(--home)"></i>Used</span><b>${EM.fmtKWhShort(t.house)}</b><small>kWh · ${fmtPct(t.self_sufficiency)} from solar</small></div>
+    <div class="mini"><span class="mini-l"><i style="background:var(--grid)"></i>Bought</span><b>${EM.fmtKWhShort(t.import)}</b><small>kWh · ${fmtC(t.cost_c)}</small></div>
+    <div class="mini"><span class="mini-l"><i style="background:var(--export)"></i>Sold</span><b>${EM.fmtKWhShort(t.export)}</b><small>kWh · ${fmtC(t.credit_c)}</small></div>
+    <div class="mini"><span class="mini-l">Net today</span><b>${fmtC(t.net_cost_c)}</b><small>saved ${fmtC(t.savings_c)} vs no solar</small></div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- page
+let lastSig = null, lastPowerT = 0;
+
+EM.pages.now = {
+  refresh: 5000,
+  async render(main) {
+    const live = await api("api/live");
+    EM.updateHeader(live);
+    const shadow = live.shadow;
+    if (!main.querySelector("#now-flow")) {
+      lastSig = null; lastPowerT = 0;
+      main.innerHTML = `
+        <div id="now-banner"></div>
+        <div class="now-grid">
+          <section class="panel now-hero">
+            <div class="panel-head"><h2>Right now</h2><span class="spacer"></span><span class="sub" id="now-updated"></span></div>
+            <div class="hero-body"><div id="now-flow" class="flow-wrap"></div><div class="hero-side"><div class="side-title">Using now</div><div id="now-using"></div></div></div>
+          </section>
+          <section class="panel now-gauge"><div class="panel-head"><h2>Spare solar</h2><span class="spacer"></span><span class="sub">2-min average</span></div><div id="now-gauge"></div></section>
+          <section class="panel now-price"><div class="panel-head"><h2>Electricity price</h2></div><div id="now-price"></div></section>
+          <section class="now-tiles" id="now-tiles"></section>
+          <section class="panel now-today"><div class="panel-head"><h2>Today so far</h2><span class="spacer"></span><a class="sub" href="#/today">Details →</a></div>
+            <div id="now-kpis"></div><div id="now-legend"></div><div id="now-chart"></div></section>
+        </div>`;
+      main.addEventListener("click", EM.onModeClick);
+    }
+    EM.state.carMode = EM.state.settings?.car?.mode;
+    $("#now-banner").innerHTML = !live.connected
+      ? `<div class="strip bad"><b>Not connected to Home Assistant.</b> Retrying; nothing is switched meanwhile.</div>`
+      : shadow ? `<div class="strip shadow"><span class="dot"></span><b>Shadow mode</b> Energy Manager is watching and deciding, but your existing automations still switch the loads. <a href="#/shadow">See how they compare →</a></div>` : "";
+    const m = flowModel(live);
+    const sig = flowSignature(m) + "|" + (live.solar || []).length;
+    if (sig !== lastSig) {
+      $("#now-flow").innerHTML = flowSvg(live, m);
+      lastSig = sig;
+    } else {
+      // keep the animation running: only swap the numbers and rings
+      const fresh = document.createElement("div");
+      fresh.innerHTML = flowSvg(live, m);
+      const cur = $("#now-flow svg"), nxt = fresh.querySelector("svg");
+      cur.querySelectorAll(".fnode").forEach((g, i) => { g.innerHTML = nxt.querySelectorAll(".fnode")[i].innerHTML; });
+      cur.querySelectorAll("[data-f],[data-v=arrays]").forEach((el) => {
+        const twin = nxt.querySelector(el.dataset.f ? `[data-f="${el.dataset.f}"]` : "[data-v=arrays]");
+        if (twin) el.textContent = twin.textContent;
+      });
+    }
+    $("#now-updated").textContent = live.engine.snapshot?.stale ? "⚠ grid meter quiet" : `Live · ${EM.time(live.time)}`;
+    $("#now-using").innerHTML = usingNow(live);
+    $("#now-gauge").innerHTML = gauge(live);
+    $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l, shadow)).join("") + carTile(live.engine.car);
+
+    // slower data
+    const today = EM.today();
+    const [plan, hist, power] = await Promise.all([
+      cached("api/plan", 300000).catch(() => null),
+      cached(`api/history?period=day&date=${today}`, 60000).catch(() => null),
+      cached(`api/power?date=${today}`, 120000).catch(() => null),
+    ]);
+    $("#now-price").innerHTML = priceCard(live, plan);
+    $("#now-kpis").innerHTML = todayKpis(hist?.totals, live.forecast);
+    if (power && cache[`api/power?date=${today}`].t !== lastPowerT) {
+      lastPowerT = cache[`api/power?date=${today}`].t;
+      drawToday(power);
+    }
+  },
+};
+
+function drawToday(p) {
+  const day = p.date;
+  const start = new Date(day + "T05:00:00").getTime(), end = new Date(day + "T20:00:00").getTime();
+  const arrays = EM.state.settings.solar;
+  const clip = (rows) => (rows || []).filter(([t]) => t >= start && t <= end);
+  const series = arrays.map((a, i) => ({ name: a.name + " solar", colour: EM.solarColour(i), kind: "area", stack: "s", data: clip(p.series["solar:" + a.id]) }));
+  const solarAt = new Map();
+  arrays.forEach((a) => (p.series["solar:" + a.id] || []).forEach(([t, v]) => solarAt.set(t, (solarAt.get(t) || 0) + (v || 0))));
+  const home = clip(p.series.grid).map(([t, v]) => [t, v === null ? null : Math.max((solarAt.get(t) || 0) + v, 0)]);
+  series.push({ name: "Home use", colour: "var(--home)", kind: "line", data: home });
+  $("#now-legend").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name, colour: EM.solarColour(i) })), { name: "Home use", colour: "var(--home)", kind: "line" }]);
+  EM.timeChart($("#now-chart"), { start, end, height: 170, label: "Today", series, ticks: 3 });
+}
+
+// ---------------------------------------------------------------- mode buttons
+EM.onModeClick = async (ev) => {
+  const b = ev.target.closest("button[data-mode]");
+  if (!b) return;
+  const id = b.dataset.load, mode = b.dataset.mode;
+  b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  try {
+    await api(`api/loads/${id}/mode`, { mode });
+    if (id === "car") EM.state.settings.car.mode = mode;
+    else { const l = EM.state.settings.loads.find((x) => x.id === id); if (l && mode !== "boost") l.mode = mode; }
+    EM.toast(mode === "boost" ? "Boost started" : `${id === "car" ? "Car" : (EM.state.settings.loads.find((x) => x.id === id) || {}).name}: ${(id === "car" ? CAR_MODES : MODE_LABELS)[mode]}`);
+    EM.rerender();
+  } catch (err) { EM.toast(`Couldn't change mode: ${err.message}`); }
+};
+})();

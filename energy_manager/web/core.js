@@ -72,6 +72,9 @@ EM.icons = {
   chevL: I('<path d="M15 6l-6 6 6 6"/>'),
   chevR: I('<path d="M9 6l6 6-6 6"/>'),
   bolt: I('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'),
+  camera: I('<path d="M3 7h3l2-3h8l2 3h3v12H3z"/><circle cx="12" cy="13" r="3.5"/>'),
+  fork: I('<path d="M7 2v8M4 2v5a3 3 0 0 0 6 0V2M7 10v12"/><path d="M17 2c-2 0-3 3-3 6s1 4 3 4v10"/>'),
+  robot: I('<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01M9 17h6"/><circle cx="12" cy="3.5" r="1"/>'),
 };
 EM.iconFor = (key) => EM.icons[key] || EM.icons.other;
 

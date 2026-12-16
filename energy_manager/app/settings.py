@@ -167,7 +167,18 @@ DEFAULTS: dict[str, Any] = {
         "min_factor": 0.3,
         "max_factor": 1.5,
     },
-    "ui": {"theme": "auto"},
+    "ui": {
+        "theme": "auto",
+        # Bottom bar shown when the app is opened with ?tablet=1 (the wall tablet)
+        "tablet_nav": [
+            {"name": "Home", "icon": "home", "path": "/claude-done-it-again/home"},
+            {"name": "Air-con", "icon": "ac", "path": "/tablet-aircon/climate"},
+            {"name": "Cameras", "icon": "camera", "path": "/tablet-cameras/cameras"},
+            {"name": "Meals", "icon": "fork", "path": "/tablet-meals/meals"},
+            {"name": "Energy", "icon": "bolt", "path": "", "active": True},
+            {"name": "Automations", "icon": "robot", "path": "/tablet-automations/automations"},
+        ],
+    },
 }
 
 

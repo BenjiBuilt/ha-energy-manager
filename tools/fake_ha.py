@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 from aiohttp import WSMsgType, web
 
 TZ = ZoneInfo("Australia/Brisbane")
-SPEEDUP = 1  # simulated seconds per real second
+# FAKE_OFFSET_H shifts the live states (not history) to see the house at another hour
+import os
+OFFSET = timedelta(hours=float(os.environ.get("FAKE_OFFSET_H", "0")))
 
 
 def solar_w(t: datetime, peak: float, shift_h: float = 0.0, day_seed: int = 0) -> float:
@@ -238,7 +240,7 @@ async def rest_state(request: web.Request) -> web.Response:
 
 async def ticker(app: web.Application) -> None:
     while True:
-        new = sim.build_states(datetime.now(TZ))
+        new = sim.build_states(datetime.now(TZ) + OFFSET)
         for eid, st in new.items():
             old = sim.states.get(eid)
             sim.states[eid] = st
@@ -255,7 +257,7 @@ async def ticker(app: web.Application) -> None:
 
 
 async def start_bg(app: web.Application) -> None:
-    sim.states = sim.build_states(datetime.now(TZ))
+    sim.states = sim.build_states(datetime.now(TZ) + OFFSET)
     app["ticker"] = asyncio.create_task(ticker(app))
 
 

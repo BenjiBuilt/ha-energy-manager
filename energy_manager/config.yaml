@@ -1,5 +1,5 @@
 name: Energy Manager
-version: "0.1.0"
+version: "0.2.0"
 slug: energy_manager
 description: Runs your hot water, pool pump and car on spare solar, with a full energy dashboard.
 url: https://github.com/BenjiBuilt/ha-energy-manager

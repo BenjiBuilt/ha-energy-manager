@@ -8,6 +8,40 @@ let timer = null;
 let current = null;
 let rendering = false;
 
+// Tablet mode: the wall tablet opens the app's panel as /<panel>?tablet=1. The app runs in an
+// iframe on the same origin as Home Assistant, so it can read the panel URL and navigate HA.
+EM.tablet = (() => {
+  try {
+    return new URLSearchParams(location.search).has("tablet") || new URLSearchParams(window.parent.location.search).has("tablet");
+  } catch (_) { return false; }
+})();
+
+EM.haNavigate = (path) => {
+  try {
+    const w = window.parent;
+    if (w === window) { location.href = path; return; }
+    w.history.pushState(null, "", path);
+    w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  } catch (_) { window.top.location.href = path; }
+};
+
+function buildTabbar() {
+  const items = EM.state.settings?.ui?.tablet_nav || [];
+  if (!EM.tablet || !items.length) return;
+  document.body.classList.add("tablet");
+  const bar = document.createElement("nav");
+  bar.className = "tabbar";
+  bar.innerHTML = items.map((it, i) => `<button data-i="${i}" class="${it.active ? "active" : ""}">${EM.iconFor(it.icon)}<span>${EM.esc(it.name)}</span></button>`).join("");
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const it = items[+b.dataset.i];
+    if (it.active || !it.path) { location.hash = "#/now"; return; }
+    EM.haNavigate(it.path);
+  });
+  document.body.appendChild(bar);
+}
+
 EM.applyTheme = () => {
   const t = EM.state.settings?.ui?.theme || "auto";
   if (t === "auto") document.documentElement.removeAttribute("data-theme");
@@ -54,6 +88,7 @@ async function boot() {
     const res = await EM.api("api/settings");
     EM.state.settings = res.settings;
     EM.applyTheme();
+    buildTabbar();
     EM.api("api/live").then(EM.updateHeader).catch(() => {});
   } catch (err) {
     EM.$("#main").innerHTML = `<div class="banner error"><div><div class="b-title">Can't reach Energy Manager</div><div class="b-body">${EM.esc(err.message)}</div></div></div>`;
