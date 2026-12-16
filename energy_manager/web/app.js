@@ -8,17 +8,17 @@ let timer = null;
 let current = null;
 let rendering = false;
 
-// Tablet mode: the wall tablet opens the app's panel as /<panel>?tablet=1. The app runs in an
-// iframe on the same origin as Home Assistant, so it can read the panel URL and navigate HA.
+// Tablet mode: the wall tablet opens the app's panel as /<panel>?tablet=1. The app runs in
+// iframes on the same origin as Home Assistant, so it can read the top-level URL and navigate HA.
 EM.tablet = (() => {
   try {
-    return new URLSearchParams(location.search).has("tablet") || new URLSearchParams(window.parent.location.search).has("tablet");
+    return new URLSearchParams(location.search).has("tablet") || new URLSearchParams(window.top.location.search).has("tablet");
   } catch (_) { return false; }
 })();
 
 EM.haNavigate = (path) => {
   try {
-    const w = window.parent;
+    const w = window.top;
     if (w === window) { location.href = path; return; }
     w.history.pushState(null, "", path);
     w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));

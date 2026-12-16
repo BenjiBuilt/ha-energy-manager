@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Tablet mode reads and navigates the top Home Assistant window (the app sits two frames deep).
+
 ## 0.2.1
 
 - Fixed: an unavailable switch (e.g. the pool pump dropping off Zigbee) logged a line every 10 seconds.
