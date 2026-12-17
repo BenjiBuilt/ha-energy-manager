@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.2
+
+- Tesla control:
+  - When the car is asleep ("vehicle is not online"), it presses the car's Wake button and tries again about 45 s later. That's at most 6 wake-ups a day, each counted in the cost on the tile.
+  - A failed command no longer leaves the app thinking the car is charging, which had shown a phantom 3.5 kW under "Using now" and in spare solar.
+  - A start that Home Assistant never confirmed (the charge switch still off a minute later) is dropped.
+
 ## 0.8.1
 
 - Tesla control:

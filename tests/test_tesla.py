@@ -266,3 +266,43 @@ async def test_cars_own_off_peak_charge_is_left_alone_then_solar_takes_over(tmp_
     await h.run(600)
     assert ("switch", "turn_on", TeslaHouse.SW, None) in tesla_calls(h)
     assert h.engine.car.source == "solar"
+
+
+@pytest.mark.asyncio
+async def test_asleep_car_is_woken_then_the_command_is_retried(tmp_path):
+    from app.ha import HAError
+    h = TeslaHouse(tmp_path, "2026-12-17T13:40:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.solar_w = 6000
+    real_call = h.ha.call_service
+    asleep = {"yes": True}
+
+    async def call(domain, service, entity_id=None, data=None):
+        if domain == "button":
+            h.ha.calls.append((domain, service, entity_id, data))
+            asleep["yes"] = False
+            return None
+        if asleep["yes"]:
+            h.ha.calls.append(("failed", service, entity_id, data))
+            raise HAError({"code": "home_assistant_error",
+                           "message": "Command failed: The vehicle is not 'online'."})
+        return await real_call(domain, service, entity_id, data)
+
+    h.ha.call_service = call
+    await h.run(330)
+    # the first try failed, so it isn't charging and the car is being woken
+    assert h.engine.tesla.on is False
+    assert ("button", "press", "button.front_yard_tessy_wake", None) in h.ha.calls
+    assert h.engine.car.charging_w == 0
+    await h.run(60)
+    assert ("switch", "turn_on", TeslaHouse.SW, None) in h.ha.calls
+    assert h.engine.tesla.on and h.engine.tesla.wakes == 1
+
+
+def test_a_start_that_never_landed_is_dropped():
+    st = tc.TeslaState(amps=15, on=True, on_changed=at("2026-12-17T13:50").isoformat())
+    tc.reconcile(st, at("2026-12-17T13:50:30"), "stopped", at("2026-12-17T13:45"), 10, "off")
+    assert st.on  # give it a minute
+    tc.reconcile(st, at("2026-12-17T13:52"), "stopped", at("2026-12-17T13:45"), 10, "off")
+    assert not st.on and st.hands_off == ""

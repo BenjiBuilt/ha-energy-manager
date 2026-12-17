@@ -13,6 +13,7 @@ that out by priority, then sheds loads if the result would import too much.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -680,7 +681,8 @@ class Engine:
             ts = self.tesla
             reported = self.ha.last_updated(cfg.get("charging_state"))
             tesla_ctl.reconcile(ts, self.now(), self.ha.state(cfg.get("charging_state")), reported,
-                                self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current")))
+                                self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current")),
+                                self.ha.state(tesla_ctl.cfg_get(cfg, "tesla_switch")))
             if not (car.plugged and car.home):
                 ts.on = False
                 if ts.hands_off.startswith(tesla_ctl.EXTERNAL):
@@ -862,10 +864,16 @@ class Engine:
             car.source = source if target else ""
             car.reason = f"Tesla control is off while in shadow mode: {why[0].lower()}{why[1:]}"
             return 0.0
-        before = ts.commands
+        ts.new_day(now)
+        retry = tesla_ctl._since(now, ts.retry_at)
+        if retry is not None and retry < 0:
+            car.status, car.source = ("charging" if ts.on else "waiting"), (source if ts.on else "")
+            car.reason = f"Waking {cfg.get('name', 'the car')} to send the command…"
+            return (ts.amps or 0) * volts if ts.on else 0.0
+        before = copy.deepcopy(ts)
         decision = tesla_ctl.decide(ts, now, cfg, want_a=target, source=source, why=why,
                                     can_charge=can_charge, volts=volts)
-        for n, cmd in enumerate(decision.commands, start=before + 1):
+        for n, cmd in enumerate(decision.commands, start=before.commands + 1):
             try:
                 if cmd.kind == "amps":
                     await self.ha.call_service("number", "set_value", tesla_ctl.cfg_get(cfg, "tesla_current"),
@@ -880,12 +888,25 @@ class Engine:
                 self.record(now, "car", "tesla", f"{ts.last}: {cmd.why} (Tesla command {n} "
                             f"of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)", car.charging_w)
             except Exception as err:  # noqa: BLE001
-                self.record(now, "car", "error", f"Tesla command failed ({cmd.kind}): {err}", None)
-                if cmd.kind == "start":
-                    ts.on = False
-                elif cmd.kind == "stop":
-                    ts.on = True
-                break
+                # Nothing after the failed command happened: go back to how things were
+                # (keeping the count, since Tesla bills failed commands too)
+                sent = n - before.commands
+                failed = copy.deepcopy(before)
+                failed.commands = before.commands + sent
+                failed.last = f"{cmd.kind} failed"
+                self.tesla = ts = failed
+                asleep = any(w in str(err).lower() for w in ("online", "asleep", "offline", "unavailable"))
+                if asleep:
+                    await self._tesla_wake(now, cfg)
+                else:
+                    ts.retry_at = (now + timedelta(minutes=5)).isoformat()
+                self.record(now, "car", "error", f"Tesla command failed ({cmd.kind}): {err}"
+                            + (" — waking the car and trying again" if asleep else ""), None)
+                car.status, car.source = "waiting", ""
+                car.reason = (f"Waking {cfg.get('name', 'the car')} to start charging…" if asleep
+                              else f"Tesla command failed, trying again in 5 min: {err}")
+                car.target_a = 0
+                return 0.0
         car.target_a = ts.amps if ts.on else 0
         car.virtual_charging = ts.on
         car.source = source if ts.on else ""
@@ -894,6 +915,27 @@ class Engine:
                                                                          "charging" if ts.on else "waiting")
         car.reason = decision.reason or why
         return (ts.amps or 0) * volts if ts.on else 0.0
+
+    async def _tesla_wake(self, now: datetime, cfg: dict) -> None:
+        """Wake the car (a paid wake-up), then let it come online before retrying."""
+        ts = self.tesla
+        recently = tesla_ctl._since(now, ts.woke_at)
+        if recently is not None and recently < 180:
+            ts.retry_at = (now + timedelta(seconds=30)).isoformat()  # still waking: just wait
+            return
+        if ts.wakes >= int(tesla_ctl.cfg_get(cfg, "tesla_max_wakes")):
+            ts.retry_at = (now + timedelta(minutes=30)).isoformat()
+            self.record(now, "car", "error", "Not waking the car again today (wake-up limit reached)", None)
+            return
+        try:
+            await self.ha.call_service("button", "press", tesla_ctl.cfg_get(cfg, "tesla_wake"))
+            ts.wakes += 1
+            ts.woke_at = now.isoformat()
+            ts.retry_at = (now + timedelta(seconds=45)).isoformat()
+            self.record(now, "car", "tesla", f"Woke the car (wake-up {ts.wakes} today)", None)
+        except Exception as err:  # noqa: BLE001
+            ts.retry_at = (now + timedelta(minutes=5)).isoformat()
+            self.record(now, "car", "error", f"Couldn't wake the car: {err}", None)
 
     def _car_plan_text(self, now: datetime, plan, cfg: dict) -> str:
         t = plan.target

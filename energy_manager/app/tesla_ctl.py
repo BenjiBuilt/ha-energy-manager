@@ -48,6 +48,8 @@ DEFAULTS = {
     # Overnight top-ups stay with the car's own charging schedule unless this is on.
     # Fast mode and trip charges still start it.
     "tesla_grid_topups": False,
+    "tesla_wake": "button.front_yard_tessy_wake",
+    "tesla_max_wakes": 6,
 }
 
 MISMATCH_S = 1200     # how long the car may take to show what we asked
@@ -76,9 +78,17 @@ class TeslaState:
     short_since: str | None = None   # spare solar has been short since
     hands_off: str = ""              # why we're leaving the car alone, if we are
     last: str = ""                   # last command sent, for the tile
+    wakes: int = 0                   # wake-ups sent today
+    woke_at: str | None = None
+    retry_at: str | None = None      # don't try commands again before this (car waking up)
 
     def cost_usd(self) -> float:
-        return round(self.commands * COMMAND_COST + self.starts * WAKE_COST, 3)
+        return round(self.commands * COMMAND_COST + self.wakes * WAKE_COST, 3)
+
+    def new_day(self, now: datetime) -> None:
+        day = now.date().isoformat()
+        if self.day != day:
+            self.day, self.commands, self.starts, self.wakes = day, 0, 0, 0
 
 
 @dataclass
@@ -105,8 +115,12 @@ def _since(now: datetime, iso: str | None) -> float | None:
 
 
 def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported: datetime | None,
-              number_amps: float | None) -> None:
+              number_amps: float | None, switch_state: str | None = None) -> None:
     """Believe the car's own report once it's newer than our last command."""
+    # Home Assistant shows the charge switch on as soon as a start command succeeds.
+    # If it's still off a minute later, the start never happened.
+    if st.on and not st.hands_off and switch_state == "off" and (_since(now, st.on_changed) or 0) > 60:
+        st.on = False
     if number_amps is not None and (st.amps is None or (not st.on and st.amps != int(number_amps))):
         # while it's not charging, follow the car's setting (the app or plugging in can change it)
         st.amps = int(number_amps)
@@ -155,9 +169,7 @@ def _newer_than_commands(st: TeslaState, reported: datetime) -> bool:
 def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str, why: str,
            can_charge: bool, volts: float) -> Decision:
     """What to send the car now. want_a is the current the engine would like (0 = stop)."""
-    day = now.date().isoformat()
-    if st.day != day:
-        st.day, st.commands, st.starts = day, 0, 0
+    st.new_day(now)
     min_a, max_a = int(cfg_get(cfg, "tesla_min_a")), int(cfg_get(cfg, "tesla_max_a"))
     budget = int(cfg_get(cfg, "tesla_max_commands"))
     left = budget - st.commands
