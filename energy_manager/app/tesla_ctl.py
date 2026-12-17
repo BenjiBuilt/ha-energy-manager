@@ -37,7 +37,8 @@ DEFAULTS = {
     "tesla_max_a": 15,  # the portable charger's limit
     "tesla_deadband_a": 2,
     "tesla_up_s": 300,
-    "tesla_down_s": 120,
+    "tesla_down_s": 120,     # and only once it has wanted less for this long
+    "tesla_dip_s": 240,      # short dips (a hot-water thermostat, a cloud) don't restart the countdown
     "tesla_start_s": 300,
     "tesla_stop_s": 600,
     "tesla_min_on_s": 1200,
@@ -76,6 +77,7 @@ class TeslaState:
     on_changed: str | None = None
     ok_since: str | None = None      # spare solar has covered the minimum since
     short_since: str | None = None   # spare solar has been short since
+    low_since: str | None = None     # it has wanted a lower current since
     hands_off: str = ""              # why we're leaving the car alone, if we are
     last: str = ""                   # last command sent, for the tile
     wakes: int = 0                   # wake-ups sent today
@@ -189,11 +191,15 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
 
     # ---- not charging: start?
     if not st.on:
-        st.short_since = None
         if target < min_a:
-            st.ok_since = None
+            # a short dip doesn't throw away the time already counted
+            if not st.short_since:
+                st.short_since = now.isoformat()
+            if (_since(now, st.short_since) or 0) > float(cfg_get(cfg, "tesla_dip_s")):
+                st.ok_since = None
             out.reason = why
             return out
+        st.short_since = None
         if not st.ok_since:
             st.ok_since = now.isoformat()
         waited = _since(now, st.ok_since) or 0
@@ -216,7 +222,7 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
             st.amps, st.amps_changed = target, now.isoformat()
         out.commands.append(Command("start", target, why))
         st.on, st.on_changed, st.starts = True, now.isoformat(), st.starts + 1
-        st.ok_since = None
+        st.ok_since = st.short_since = st.low_since = None
         st.commands += len(out.commands)
         out.status, out.reason = "charging", why
         return out
@@ -245,21 +251,30 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
 
     # ---- charging: change the current?
     out.status = "charging"
+    if st.amps is not None and target < st.amps:
+        st.low_since = st.low_since or now.isoformat()
+    else:
+        st.low_since = None
     if st.amps is None or target == st.amps:
         return out
     step = abs(target - st.amps)
     going_up = target > st.amps
-    wait_s = float(cfg_get(cfg, "tesla_up_s" if going_up else "tesla_down_s"))
     changed = _since(now, st.amps_changed)
     if step < int(cfg_get(cfg, "tesla_deadband_a")) and not (target == min_a or grid):
         return out
-    if changed is not None and changed < wait_s and not grid:
-        return out
+    if not grid:
+        if going_up and changed is not None and changed < float(cfg_get(cfg, "tesla_up_s")):
+            return out
+        # going down: only once it has wanted less for a while (and not straight after a change)
+        if not going_up and ((_since(now, st.low_since) or 0) < float(cfg_get(cfg, "tesla_down_s"))
+                             or (changed is not None and changed < 60)):
+            return out
     if left <= 1:
         out.status = "budget"
         out.reason = f"{out.reason} (holding {st.amps} A: today's Tesla commands are nearly used up)"
         return out
     out.commands.append(Command("amps", target, why))
     st.amps, st.amps_changed = target, now.isoformat()
+    st.low_since = None
     st.commands += 1
     return out

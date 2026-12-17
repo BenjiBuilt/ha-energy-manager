@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3
+
+- Tesla control rides through short dips, such as the hot-water thermostat kicking in for a couple of minutes or a passing cloud:
+  - a dip of up to 4 minutes no longer restarts the 5-minute start countdown
+  - the current is only lowered once less has been wanted for 2 minutes
+
 ## 0.8.2
 
 - Tesla control:

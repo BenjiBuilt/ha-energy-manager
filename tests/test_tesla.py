@@ -306,3 +306,18 @@ def test_a_start_that_never_landed_is_dropped():
     assert st.on  # give it a minute
     tc.reconcile(st, at("2026-12-17T13:52"), "stopped", at("2026-12-17T13:45"), 10, "off")
     assert not st.on and st.hands_off == ""
+
+
+def test_a_hot_water_blip_doesnt_restart_the_countdown():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T13:54"), [(240, 15), (120, 2), (90, 15)])
+    assert [(k, v) for _, k, v in sent] == [("start", 15)]  # 5 min of sun counted across the blip
+
+
+def test_a_short_dip_while_charging_doesnt_drop_the_current():
+    st = tc.TeslaState(amps=15, on=True, on_changed=at("2026-12-17T13:00").isoformat(),
+                       amps_changed=at("2026-12-17T13:00").isoformat())
+    sent, t = run(st, at("2026-12-17T14:00"), [(90, 3), (300, 15)])
+    assert sent == []
+    sent, t = run(st, t, [(200, 9)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 9)]
