@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.5
+
+- Tesla control: when the car is being left alone (a charge was started in the Tesla app or by the car's schedule, or a start didn't take), the car tile shows "Let Energy Manager take over". Pressing it hands the charge back, and the current then follows the sun again.
+
 ## 0.8.4
 
 - Live grid power now comes from the Fronius power-flow import/export sensors, which update every 10 s, instead of the smart meter, which updates once a minute. This covers control and the Now page. Both can be changed in Settings → Site.

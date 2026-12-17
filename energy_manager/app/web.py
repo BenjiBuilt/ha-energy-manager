@@ -276,6 +276,11 @@ class Api:
         return web.json_response({"trip": self.s.settings.data["car"].get("trip"),
                                   "car": self.s.engine.status()["car"]})
 
+    async def car_take_over(self, request: web.Request) -> web.Response:
+        msg = self.s.engine.tesla_take_over(_user(request))
+        await self.s.cycle()
+        return web.json_response({"message": msg, "car": self.s.engine.status()["car"]})
+
     async def set_shadow(self, request: web.Request) -> web.Response:
         body = await request.json()
         enabled = bool(body.get("enabled"))
@@ -361,6 +366,7 @@ def build_app(app_state) -> web.Application:
     r.add_post("/api/shadow", api.set_shadow)
     r.add_post("/api/loads/{load}/mode", api.set_mode)
     r.add_post("/api/car/trip", api.set_trip)
+    r.add_post("/api/car/takeover", api.car_take_over)
     r.add_get("/api/settings", api.get_settings)
     r.add_post("/api/settings", api.put_settings)
     r.add_post("/api/whatif", api.whatif)

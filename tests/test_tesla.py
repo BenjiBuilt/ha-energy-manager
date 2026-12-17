@@ -321,3 +321,21 @@ def test_a_short_dip_while_charging_doesnt_drop_the_current():
     assert sent == []
     sent, t = run(st, t, [(200, 9)])
     assert [(k, v) for _, k, v in sent] == [("amps", 9)]
+
+
+@pytest.mark.asyncio
+async def test_take_over_a_charge_started_in_the_app(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T14:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.solar_w = 6000
+    # started in the Tesla app at 5 A
+    h.ha.put(TeslaHouse.CUR, 5)
+    h.ha.put(TeslaHouse.SW, "on")
+    h.ha.put("sensor.car_charging", "charging")
+    await h.run(120)
+    assert h.engine.car.status == "manual" and tesla_calls(h) == []
+    h.engine.tesla_take_over()
+    await h.run(120)
+    assert ("number", "set_value", TeslaHouse.CUR, {"value": 15}) in tesla_calls(h)
+    assert h.engine.car.status == "charging"

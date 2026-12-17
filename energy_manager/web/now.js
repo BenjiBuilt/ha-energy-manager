@@ -259,6 +259,7 @@ function carTile(car, ts) {
       ${cp.limit_warning ? `<div class="tile-meta warn-text">${esc(cp.limit_warning)}</div>` : ""}${tesla}</div>
     </div>
     ${trip}
+    ${cfg.control === "tesla" && car.status === "manual" && ts?.hands_off ? `<div class="trip-chip">Left alone: ${esc(ts.hands_off.split(",")[0].split(":")[0])}<button class="link-btn" data-car-takeover>Let Energy Manager take over</button></div>` : ""}
     <div class="tile-actions">${modeSeg("car", cfg.mode, false, CAR_MODES)}<button class="btn trip-btn" data-trip-open>Trip charge…</button></div>
   </div>`;
 }
@@ -327,6 +328,9 @@ EM.cancelTrip = async () => {
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-trip-open]")) EM.openTrip();
   else if (e.target.closest("[data-trip-cancel]")) EM.cancelTrip();
+  else if (e.target.closest("[data-car-takeover]")) {
+    api("api/car/takeover", {}).then((r) => { EM.toast(r.message); EM.rerender(); }).catch((err) => EM.toast(err.message));
+  }
 });
 
 // ---------------------------------------------------------------- today strip

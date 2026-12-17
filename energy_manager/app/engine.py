@@ -974,6 +974,29 @@ class Engine:
             self.settings.save()
             self.record(now, "car", "trip_end", "Trip charge finished", self.car.soc)
 
+    def tesla_take_over(self, user: str | None = None) -> str:
+        """Hand a charge started elsewhere (or a paused one) back to Energy Manager."""
+        now = self.now()
+        cfg = self.settings.data["car"]
+        ts = self.tesla
+        charging = self.ha.state(cfg.get("charging_state")) in ("charging", "starting") \
+            or self.ha.state(tesla_ctl.cfg_get(cfg, "tesla_switch")) == "on"
+        ts.hands_off = ""
+        ts.retry_at = None
+        if charging:
+            ts.on = True
+            amps = self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current"))
+            ts.amps = int(amps) if amps is not None else ts.amps
+            long_ago = (now - timedelta(hours=1)).isoformat()
+            ts.on_changed = ts.amps_changed = long_ago  # free to adjust straight away
+            msg = f"Energy Manager took over the charge at {ts.amps} A"
+        else:
+            ts.on = False
+            ts.on_changed = (now - timedelta(hours=1)).isoformat()
+            msg = "Energy Manager is back in charge of the car"
+        self.record(now, "car", "takeover", msg, self.car.charging_w, user)
+        return msg
+
     def set_trip(self, target_soc: float | None, by: str | None, user: str | None = None) -> None:
         now = self.now()
         cfg = self.settings.data["car"]
