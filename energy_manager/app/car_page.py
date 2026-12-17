@@ -44,7 +44,19 @@ async def build(app_state, days: int = 14) -> dict[str, Any]:
     entities = [e for e in (cfg.get("battery"), current_entity, voltage_entity, cfg.get("charging_state"),
                             cfg.get("plugged"), cfg.get("location")) if e]
     hist48 = await ha.history(entities, start48, now)
-    hist_added = await ha.history([added_entity], start_days, now) if added_entity else {}
+    hist_added = await ha.history([e for e in (added_entity, cfg.get("location")) if e], start_days, now) \
+        if added_entity else {}
+    where = _rows(hist_added, cfg.get("location"), tz)
+
+    def home_at(t: datetime) -> bool:
+        if not where:
+            return True  # no location: assume home
+        state = None
+        for wt, ws in where:
+            if wt > t:
+                break
+            state = ws
+        return state == "home" if state is not None else where[0][1] == "home"
 
     soc = [[int(t.timestamp() * 1000), _num(v)] for t, v in _rows(hist48, cfg.get("battery"), tz) if _num(v) is not None]
     # charging power from the car's own current and voltage reports
@@ -101,6 +113,9 @@ async def build(app_state, days: int = 14) -> dict[str, Any]:
             prices = [tariff.import_c(mid.replace(hour=h, minute=30)) for h in range(24)]
             offpeak = max(prices) - min(prices) > 1 and price <= min(prices) + 1e-6
             day = mid.date().isoformat()
+            if not home_at(mid):
+                by_day[day]["away_kwh"] += per
+                continue
             if offpeak:
                 by_day[day]["offpeak_kwh"] += per
                 by_day[day]["cost_c"] += per * price
@@ -116,7 +131,7 @@ async def build(app_state, days: int = 14) -> dict[str, Any]:
         d = (start_days + timedelta(days=i)).date().isoformat()
         row = by_day.get(d, {})
         daily.append({"date": d, **{k: round(row.get(k, 0.0), 2) for k in
-                                    ("solar_kwh", "offpeak_kwh", "peak_kwh", "cost_c")}})
+                                    ("solar_kwh", "offpeak_kwh", "peak_kwh", "away_kwh", "cost_c")}})
 
     status = eng.status()
     log = [r for r in list(eng.log) if r.get("load") == "car"][-40:][::-1]

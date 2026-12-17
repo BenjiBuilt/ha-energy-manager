@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Car page: charging done away from home (work, Superchargers) is now shown separately in grey in "Charging by day". It is no longer counted as spare solar, and it is left out of the cost.
+
 ## 0.9.0
 
 - New car page, named after the car (Tessy). It brings together the battery level against the charge limit and the next target, what the car is doing and why, the mode buttons, trip charge and take-over. It also shows the next need and the week ahead, and the Tesla connection: commands, wake-ups and API cost today, and when the car last reported.

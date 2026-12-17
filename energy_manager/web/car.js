@@ -92,7 +92,7 @@ EM.pages.car = {
     const daily = d.daily || [];
     const last7 = daily.slice(-7);
     const sum = (k, rows) => rows.reduce((a, r) => a + (r[k] || 0), 0);
-    const k7 = { solar: sum("solar_kwh", last7), off: sum("offpeak_kwh", last7), peak: sum("peak_kwh", last7), cost: sum("cost_c", last7) };
+    const k7 = { solar: sum("solar_kwh", last7), off: sum("offpeak_kwh", last7), peak: sum("peak_kwh", last7), away: sum("away_kwh", last7), cost: sum("cost_c", last7) };
     const total7 = k7.solar + k7.off + k7.peak;
 
     main.innerHTML = `<div class="carpg">
@@ -109,10 +109,10 @@ EM.pages.car = {
       </section>
 
       <div class="kpis" style="margin-top:var(--gap)">
-        ${EM.kpi("Charged, last 7 days", total7 ? kwhTxt(total7) : "0", "kWh", "added to the battery")}
+        ${EM.kpi("Charged at home, last 7 days", total7 ? kwhTxt(total7) : "0", "kWh", k7.away > 0.05 ? `plus ${kwhTxt(k7.away)} kWh away from home` : "added to the battery")}
         ${EM.kpi("From spare solar", total7 ? Math.round((k7.solar / total7) * 100) : "–", total7 ? "%" : "", `${kwhTxt(k7.solar)} kWh`, "var(--solar-1)")}
         ${EM.kpi("Off-peak grid", kwhTxt(k7.off), "kWh", "at the cheap overnight rate", "var(--grid)")}
-        ${EM.kpi("Cost, last 7 days", fmtC(k7.cost), "", total7 ? `about ${(k7.cost / total7).toFixed(1)}c a kWh, solar counted at what exporting it would have earned` : "")}
+        ${EM.kpi("Cost at home, last 7 days", fmtC(k7.cost), "", total7 ? `about ${(k7.cost / total7).toFixed(1)}c a kWh, solar counted at what exporting it would have earned` : "")}
       </div>
 
       <div class="grid g-2">
@@ -130,7 +130,7 @@ EM.pages.car = {
 
       <section class="card" style="margin-top:var(--gap)">
         <div class="card-head"><h2>Charging by day</h2><span class="sub">last 14 days: energy added, and where it came from</span><span class="spacer"></span>
-          ${EM.legend([{ name: "Spare solar", colour: "var(--solar-1)" }, { name: "Off-peak grid", colour: "var(--grid)" }, { name: "Peak grid", colour: "var(--solar-2)" }])}</div>
+          ${EM.legend([{ name: "Spare solar", colour: "var(--solar-1)" }, { name: "Off-peak grid", colour: "var(--grid)" }, { name: "Peak grid", colour: "var(--solar-2)" }, { name: "Away from home", colour: "var(--ink-3)" }])}</div>
         <div id="car-daily-chart"></div>
         <div class="small muted" style="margin-top:6px">From the car's "energy added" reports, matched against the grid meter. Tracking started when the car was connected to Home Assistant.</div>
       </section>
@@ -167,7 +167,8 @@ EM.pages.car = {
         tipTitle: new Date(`${r.date}T00:00:00`).toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" }),
         pos: [{ name: "Spare solar", colour: "var(--solar-1)", v: r.solar_kwh },
           { name: "Off-peak grid", colour: "var(--grid)", v: r.offpeak_kwh },
-          { name: "Peak grid", colour: "var(--solar-2)", v: r.peak_kwh }],
+          { name: "Peak grid", colour: "var(--solar-2)", v: r.peak_kwh },
+          { name: "Away from home", colour: "var(--ink-3)", v: r.away_kwh || 0 }],
         extra: [{ name: "Cost", value: fmtC(r.cost_c) }],
       })),
       yFmt: (v) => `${v.toFixed(1)} kWh`, tickFmt: (v) => `${+v.toFixed(1)} kWh`,
