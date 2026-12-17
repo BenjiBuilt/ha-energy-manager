@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- New car page, named after the car (Tessy). It brings together the battery level against the charge limit and the next target, what the car is doing and why, the mode buttons, trip charge and take-over. It also shows the next need and the week ahead, and the Tesla connection: commands, wake-ups and API cost today, and when the car last reported.
+- The page also has two charts. "Last two days" plots battery level and charging power, with off-peak hours shaded. "Charging by day" covers the last 14 days, split into spare solar, off-peak grid and peak grid, with the cost of each day. A recent car activity list sits below them.
+- Two new car settings feed the charts: the car's charging current and energy-added sensors.
+
 ## 0.8.5
 
 - Tesla control: when the car is being left alone (a charge was started in the Tesla app or by the car's schedule, or a start didn't take), the car tile shows "Let Energy Manager take over". Pressing it hands the charge back, and the current then follows the sun again.

@@ -60,6 +60,8 @@ const CAR = [
   ["location", "Location", "entity:device_tracker"],
   ["charging_power", "Car's charging power", "entity:sensor"],
   ["charge_limit", "Charge limit", "entity:number"],
+  ["charge_amps", "Car's charging current", "entity:sensor", "For the charging chart on the car page"],
+  ["energy_added", "Car's energy added", "entity:sensor", "For “Charging by day” on the car page"],
   ["capacity_kwh", "Battery size (kWh)", "num"],
   ["solar_max_soc", "Stop solar charging at (%)", "num", "The car's own charge limit also applies"],
   ["efficiency", "Charging efficiency", "num", "Battery kWh per kWh from the wall, about 0.9"],

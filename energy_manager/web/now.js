@@ -430,6 +430,10 @@ function drawToday(p) {
   EM.timeChart($("#now-chart"), { start, end, height: 170, label: "Today", series, ticks: 3 });
 }
 
+EM.ring = ring;
+EM.modeSeg = modeSeg;
+EM.CAR_MODES = CAR_MODES;
+
 // ---------------------------------------------------------------- mode buttons
 EM.onModeClick = async (ev) => {
   const b = ev.target.closest("button[data-mode]");

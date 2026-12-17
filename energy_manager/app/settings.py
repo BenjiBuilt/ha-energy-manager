@@ -137,6 +137,8 @@ DEFAULTS: dict[str, Any] = {
         "charging_power": "sensor.front_yard_tessy_charger_power",
         "location": "device_tracker.front_yard_tessy_location",
         "charge_limit": "number.front_yard_tessy_charge_limit",
+        "charge_amps": "sensor.front_yard_tessy_charger_current",  # car page: charging power history
+        "energy_added": "sensor.front_yard_tessy_charge_energy_added",  # car page: charging by day
         "capacity_kwh": 62.5,
         "control": "none",  # none (watch only) | ocpp | tesla (temporary, through the Tesla Fleet integration)
         "charger_current": None,  # number entity for amps, from the OCPP integration

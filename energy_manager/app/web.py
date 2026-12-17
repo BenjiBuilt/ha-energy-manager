@@ -276,6 +276,18 @@ class Api:
         return web.json_response({"trip": self.s.settings.data["car"].get("trip"),
                                   "car": self.s.engine.status()["car"]})
 
+    async def car_page(self, request: web.Request) -> web.Response:
+        from . import car_page
+        days = min(max(int(request.query.get("days", 14)), 1), 60)
+
+        async def fetch():
+            return await car_page.build(self.s, days)
+        data = await self._cached(f"car:{days}", 30, fetch)
+        # live bits are always fresh
+        status = self.s.engine.status()
+        data = {**data, "car": status["car"], "tesla": status.get("tesla")}
+        return web.json_response(data, dumps=lambda o: json.dumps(o, default=str))
+
     async def car_take_over(self, request: web.Request) -> web.Response:
         msg = self.s.engine.tesla_take_over(_user(request))
         await self.s.cycle()
@@ -367,6 +379,7 @@ def build_app(app_state) -> web.Application:
     r.add_post("/api/loads/{load}/mode", api.set_mode)
     r.add_post("/api/car/trip", api.set_trip)
     r.add_post("/api/car/takeover", api.car_take_over)
+    r.add_get("/api/car", api.car_page)
     r.add_get("/api/settings", api.get_settings)
     r.add_post("/api/settings", api.put_settings)
     r.add_post("/api/whatif", api.whatif)

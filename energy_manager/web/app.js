@@ -87,6 +87,12 @@ async function boot() {
   try {
     const res = await EM.api("api/settings");
     EM.state.settings = res.settings;
+    const navCar = EM.$("#nav-car");
+    if (navCar) {
+      const c = res.settings.car || {};
+      navCar.textContent = c.name || "Car";
+      navCar.hidden = !c.enabled;
+    }
     EM.applyTheme();
     buildTabbar();
     EM.api("api/live").then(EM.updateHeader).catch(() => {});

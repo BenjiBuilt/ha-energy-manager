@@ -575,3 +575,28 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .input-pair { display: flex; gap: 6px; }
 .input-pair input { flex: 1; min-width: 0; }
 .input-pair select { width: auto; padding: 8px 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); }
+
+/* ================================================================ car page */
+.car-hero { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: center; }
+@media (max-width: 700px) { .car-hero { grid-template-columns: minmax(0, 1fr); } .car-hero-ring { max-width: 180px; margin: 0 auto; } }
+.car-ring { width: 100%; max-width: 200px; display: block; }
+.car-ring-val { fill: var(--ink); font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
+.car-ring-sub { fill: var(--ink-2); font-size: 13px; }
+.car-hero-top { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; }
+.card .car-title { font-size: 22px; font-weight: 650; margin: 0 0 2px; }
+.car-now { font-size: 17px; font-weight: 600; margin-top: 14px; }
+.car-reason { color: var(--ink-2); font-size: 13.5px; margin-top: 4px; line-height: 1.45; }
+.car-hero .trip-chip { margin-top: 10px; }
+.cn-big { font-size: 18px; font-weight: 650; }
+.cn-sub { color: var(--ink-2); font-size: 13.5px; margin-top: 2px; }
+.cn-rows { display: flex; flex-direction: column; }
+.cn-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.cn-row:last-child { border-bottom: 0; }
+.cn-row span { color: var(--ink-2); font-size: 13px; }
+.cn-row b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.cn-row small { grid-column: 1 / -1; color: var(--ink-3); font-size: 11.5px; }
+.cn-big + .cn-sub + .cn-row { margin-top: 10px; border-top: 1px solid var(--line); }
+.car-log { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; }
+.car-log-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.car-log-row .t { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.car-log-row.err span:last-child { color: var(--serious); }
