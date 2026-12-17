@@ -405,7 +405,7 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 
 /* today */
 .mini-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-@media (max-width: 900px) { .mini-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .mini-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mini-kpis .mini:last-child:nth-child(odd) { grid-column: span 2; } }
 .mini { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .mini-l { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
 .mini-l i { width: 8px; height: 8px; border-radius: 2px; }
@@ -415,32 +415,36 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 
 /* ================================================================ tablet mode */
 body.tablet .brand h1, body.tablet .brand .logo, body.tablet .brand .spacer { display: none; }
-/* one header row: tabs on the left, price and mode on the right */
-body.tablet .top-inner { display: flex; align-items: center; gap: 12px; padding-top: 0; }
-body.tablet nav.tabs { order: 1; flex: 1; min-width: 0; margin-top: 0; }
-body.tablet nav.tabs a { padding: 12px 11px; }
-body.tablet .brand { order: 2; flex-wrap: nowrap; gap: 8px; }
-body.tablet main { padding: 12px 20px 96px; }
-/* Now page: everything at a glance on the wall tablet */
-body.tablet .strip.shadow { display: none; }  /* the header pill says it, and links to the report */
-body.tablet .now-grid { gap: 12px; }
-body.tablet .now-hero { position: relative; padding: 10px 14px; }
-body.tablet .now-hero > .panel-head { position: absolute; top: 12px; left: 16px; margin: 0; z-index: 1; }
-body.tablet .now-hero .hero-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-body.tablet .flow-svg { max-height: 232px; }
-body.tablet .using-row { padding: 4px 0; grid-template-columns: 26px minmax(0, 1fr) 56px 64px; }
-body.tablet .using-ico { width: 26px; height: 26px; border-radius: 8px; }
-body.tablet .using-ico svg { width: 15px; height: 15px; }
-body.tablet .now-side { padding: 10px 14px; }
-body.tablet .now-side .panel-head { margin-bottom: 0; }
-body.tablet .now-side .gauge-svg { max-width: 270px; }
-body.tablet .now-side .price-strip { display: none; }  /* the header pill shows the price */
-body.tablet .now-tiles { gap: 12px; }
-body.tablet .now-tiles .tile { padding: 12px 14px; gap: 10px; }
-body.tablet .now-today { padding: 10px 14px; }
-body.tablet .now-today .panel-head { margin-bottom: 6px; }
-body.tablet .now-today .mini { padding: 7px 10px; }
-body.tablet .now-today .mini b { font-size: 20px; }
+body.tablet main { padding-bottom: 96px; }
+@media (min-width: 900px) {
+  /* one header row: tabs on the left, price and mode on the right */
+  body.tablet .top-inner { display: flex; align-items: center; gap: 12px; padding-top: 0; }
+  body.tablet nav.tabs { order: 1; flex: 1; min-width: 0; margin-top: 0; }
+  body.tablet nav.tabs a { padding: 12px 11px; }
+  body.tablet .brand { order: 2; flex-wrap: nowrap; gap: 8px; }
+  /* Now page: everything at a glance on the wall tablet */
+  body.tablet .strip.shadow { display: none; }  /* the header pill says it, and links to the report */
+  body.tablet .now-grid { gap: 12px; }
+  body.tablet .now-hero { position: relative; padding: 10px 14px; }
+  body.tablet .now-hero > .panel-head { position: absolute; top: 12px; left: 16px; margin: 0; z-index: 1; }
+  body.tablet .now-hero .hero-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  body.tablet .flow-svg { max-height: 232px; }
+  body.tablet .using-row { padding: 4px 0; grid-template-columns: 26px minmax(0, 1fr) 56px 64px; }
+  body.tablet .using-ico { width: 26px; height: 26px; border-radius: 8px; }
+  body.tablet .using-ico svg { width: 15px; height: 15px; }
+  body.tablet .now-side { padding: 10px 14px; }
+  body.tablet .now-side .panel-head { margin-bottom: 0; }
+  body.tablet .now-side .gauge-svg { max-width: 270px; }
+  body.tablet .now-side .price-strip { display: none; }  /* the header pill shows the price */
+  body.tablet .now-tiles { gap: 12px; }
+  body.tablet .now-tiles .tile { padding: 12px 14px; gap: 10px; }
+  body.tablet .now-today { padding: 10px 14px; }
+  body.tablet .now-today .panel-head { margin-bottom: 6px; }
+  body.tablet .now-today .mini { padding: 7px 10px; }
+  body.tablet .now-today .mini b { font-size: 20px; }
+  body.tablet main { padding-top: 12px; }
+}
+
 .tabbar { display: none; }
 body.tablet .tabbar { display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line); padding: 6px max(12px, calc((100vw - 1600px) / 2)) calc(6px + env(safe-area-inset-bottom)); }
@@ -635,3 +639,27 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .car-log-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .car-log-row .t { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .car-log-row.err span:last-child { color: var(--serious); }
+
+/* ================================================================ phone */
+@media (max-width: 640px) {
+  .top-inner { padding: 8px 12px 0; }
+  .brand { gap: 8px; }
+  .brand h1 { font-size: 16px; }
+  .brand .spacer { flex-basis: 0; }
+  .price-pill .pp-next { display: none; }  /* the price strip under the gauge has the details */
+  .strip.shadow { display: none; }  /* the "Shadow mode" pill says it, and links to the report */
+  nav.tabs { margin-top: 4px; }
+  nav.tabs a { padding: 10px 11px; }
+  main { padding: 12px; }
+  .now-grid { gap: 12px; }
+  .panel { padding: 14px; }
+  .hero-body { gap: 10px; }
+  .now-hero .flow-wrap { max-width: 420px; width: 100%; margin: 0 auto; }
+  .using-row { grid-template-columns: 28px minmax(0, 1fr) 54px 62px; gap: 8px; }
+  .tile { padding: 12px 14px; }
+  .mini b { font-size: 19px; }
+  body.tablet main { padding-bottom: 88px; }
+  .tabbar button { font-size: 11px; padding: 6px 2px; min-width: 0; }
+  .tabbar button svg { width: 24px; height: 24px; }
+  .tabbar button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

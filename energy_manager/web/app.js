@@ -60,7 +60,7 @@ EM.updateHeader = (live) => {
   else { mode.className = "pill live"; mode.innerHTML = `<span class="dot"></span><span>Live</span>`; }
   const t = live.tariff;
   const next = t.next ? ` · ${EM.fmtPrice(t.next.import_c)} from ${EM.time(t.next.t)}` : "";
-  EM.$("#price-pill").innerHTML = `<span>${EM.esc(t.band || "Now")}</span> <b>${EM.fmtPrice(t.import_c)}</b><span class="muted">/kWh${next}</span>`;
+  EM.$("#price-pill").innerHTML = `<span>${EM.esc(t.band || "Now")}</span> <b>${EM.fmtPrice(t.import_c)}</b><span class="muted">/kWh<span class="pp-next">${next}</span></span>`;
 };
 
 async function route(force = false) {

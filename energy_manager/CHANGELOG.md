@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.5
+
+- **Phone layout:** the 0.9.3 wall tablet layout now only applies on wide screens. A phone that opens the panel through the tablet link no longer loses the page tabs or the "Using now" names. On phones:
+  - the tabs sit under the price and mode pills and scroll sideways
+  - the price pill shows just the current price
+  - the shadow banner is hidden (tap the "Shadow mode" pill for the report)
+  - the power flow and "Using now" stack, with names shown
+  - the bottom bar's labels no longer overlap
+  - "Net today" spans the full width
+
 ## 0.9.4
 
 - **Spare solar gauge:** the big number is now the solar really left over. The part the hot water, pool and car are already using shows in teal on the arc, with "+ x kW in use" underneath.
