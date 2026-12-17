@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- Tesla control:
+  - Sends nothing during off-peak hours, which are left to the car's own charging schedule. Fast mode and trip charges are the exception.
+  - When the car's own schedule finishes, solar following resumes straight away instead of waiting an hour.
+
 ## 0.8.0
 
 - **Temporary Tesla control** (Settings → Car → Charger control: tesla). Until the Sigenergy charger is installed, Energy Manager follows spare solar by setting the car's own charge current through the Tesla Fleet integration (5–15 A on the portable charger).

@@ -683,7 +683,7 @@ class Engine:
                                 self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current")))
             if not (car.plugged and car.home):
                 ts.on = False
-                if ts.hands_off.startswith("Charging was started"):
+                if ts.hands_off.startswith(tesla_ctl.EXTERNAL):
                     ts.hands_off = ""
             car.charging_w = (ts.amps or 0) * self._car_volts(cfg) if ts.on else 0.0
 
@@ -692,6 +692,12 @@ class Engine:
         if not v or v < 150:
             v = float(cfg.get("voltage", 230))
         return v * int(cfg.get("phases", 1))
+
+    def _offpeak_now(self, now: datetime) -> bool:
+        """Is this the cheapest part of the day on a time-of-use plan?"""
+        prices = [self.tariff.import_c(now + timedelta(hours=h)) for h in range(24)]
+        cheapest, dearest = min(prices), max(prices)
+        return dearest - cheapest > 1.0 and prices[0] <= cheapest + 1e-6
 
     def _tesla_live(self, cfg: dict) -> bool:
         return cfg.get("control") == "tesla" and bool(tesla_ctl.cfg_get(cfg, "tesla_live"))
@@ -801,11 +807,20 @@ class Engine:
 
         if tesla:
             trip = (plan.target or {}).get("kind") == "trip"
-            if source == "grid" and mode != "fast" and not trip \
-                    and not tesla_ctl.cfg_get(cfg, "tesla_grid_topups"):
-                car.would_a = target
-                target, source = 0, ""
-                why = f"{why}. Left to the car's own charging schedule"
+            explicit = mode == "fast" or trip
+            if not explicit and not tesla_ctl.cfg_get(cfg, "tesla_grid_topups"):
+                if self._offpeak_now(now):
+                    # The off-peak top-up belongs to the car's own schedule: send nothing
+                    car.would_a = target
+                    car.status, car.source = "manual", ""
+                    car.reason = ("Off-peak: the car's own charging schedule does the top-up. "
+                                  "Energy Manager follows spare solar outside these hours")
+                    car.target_a = 0
+                    return (self.tesla.amps or 0) * volts if self.tesla.on else 0.0
+                if source == "grid":
+                    car.would_a = target
+                    target, source = 0, ""
+                    why = f"{why}. Left to the car's own charging schedule"
             return await self._tesla_apply(now, cfg, target, source, why, here and mode != "off",
                                            shadow, volts)
 

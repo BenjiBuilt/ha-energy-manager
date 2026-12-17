@@ -234,3 +234,35 @@ def test_a_start_the_car_never_acts_on_is_noticed():
     d = tc.decide(st, at("2026-12-17T10:30"), CFG, want_a=10, source="solar", why="sun",
                   can_charge=True, volts=240)
     assert d.commands == [] and d.status == "hands_off"
+
+
+@pytest.mark.asyncio
+async def test_cars_own_off_peak_charge_is_left_alone_then_solar_takes_over(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T00:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+
+    def car_reports(state):
+        h.ha.put("sensor.car_charging", state)
+        h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
+
+    # the car's schedule starts at midnight and runs at 15 A until 6 am
+    await h.run(300)
+    h.ha.put(TeslaHouse.SW, "on")
+    car_reports("charging")
+    await h.run(5 * 3600, step=60)
+    assert tesla_calls(h) == []
+    assert "Off-peak" in h.engine.car.reason
+    await h.run(3600 - 300, step=60)
+    assert tesla_calls(h) == []
+    assert "left alone" in h.engine.car.reason  # 6 am, still charging until the car reports
+    # 6 am: the schedule ends
+    h.ha.put(TeslaHouse.SW, "off")
+    car_reports("stopped")
+    await h.run(120)
+    assert tesla_calls(h) == []
+    # the sun comes up: solar charging starts within minutes, no hour-long wait
+    h.solar_w = 3500
+    await h.run(600)
+    assert ("switch", "turn_on", TeslaHouse.SW, None) in tesla_calls(h)
+    assert h.engine.car.source == "solar"

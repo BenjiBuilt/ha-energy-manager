@@ -51,6 +51,9 @@ DEFAULTS = {
 }
 
 MISMATCH_S = 1200     # how long the car may take to show what we asked
+EXTERNAL = "Charging was started"
+EXTERNAL_MSG = ("Charging was started by the car's own schedule or the Tesla app, "
+                "so it's left alone until it stops")
 COMMAND_COST = 0.001  # US$ per Fleet API command
 WAKE_COST = 0.02      # US$ per wake-up
 
@@ -108,6 +111,18 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
         # while it's not charging, follow the car's setting (the app or plugging in can change it)
         st.amps = int(number_amps)
     charging = car_state in ("charging", "starting")
+    known = car_state not in (None, "unavailable", "unknown")
+    if st.hands_off.startswith(EXTERNAL):
+        # Someone else's charge (the car's off-peak schedule, the app): when it ends,
+        # go straight back to following solar.
+        if known and not charging:
+            st.on = False
+            st.hands_off = ""
+        return
+    if known and charging and not st.on and (car_reported is None or _newer_than_commands(st, car_reported)):
+        st.on = True
+        st.hands_off = EXTERNAL_MSG
+        return
     # Home Assistant only hears about a change, so a car that never did what we asked
     # looks the same as one that hasn't reported yet. Give it two polls (20 min).
     if car_state not in (None, "unavailable", "unknown") and charging != st.on \
@@ -120,26 +135,21 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
                                 "or already full): not trying again for an hour")
         else:
             st.on = True
-            st.hands_off = "Charging was started from the car or the Tesla app, so it's left alone"
+            st.hands_off = EXTERNAL_MSG
         return
-    if car_reported is None:
+    if car_reported is None or not _newer_than_commands(st, car_reported):
         return
-    last_cmd = max((datetime.fromisoformat(x) for x in (st.on_changed, st.amps_changed) if x),
-                   default=None)
-    if last_cmd and car_reported <= last_cmd:
-        return
-    if charging and not st.on:
-        st.hands_off = "Charging was started from the car or the Tesla app, so it's left alone"
-        st.on = True
-    elif not charging and st.on:
+    if not charging and st.on:
         st.on = False
         st.on_changed = now.isoformat()
-        if car_state == "complete":
-            st.hands_off = ""
-        elif car_state in ("stopped",) and not st.hands_off:
+        if car_state == "stopped":
             st.hands_off = "Charging was stopped from the car or the Tesla app: not restarting for an hour"
-    if not charging and st.hands_off.startswith("Charging was started"):
-        st.hands_off = ""
+
+
+def _newer_than_commands(st: TeslaState, reported: datetime) -> bool:
+    last_cmd = max((datetime.fromisoformat(x) for x in (st.on_changed, st.amps_changed) if x),
+                   default=None)
+    return last_cmd is None or reported > last_cmd
 
 
 def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str, why: str,
@@ -153,10 +163,10 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
     left = budget - st.commands
     out = Decision()
 
-    if st.hands_off.startswith("Charging was started"):
+    if st.hands_off.startswith(EXTERNAL):
         out.status, out.reason = "hands_off", st.hands_off
         return out
-    if st.hands_off and not st.hands_off.startswith("Charging was started"):
+    if st.hands_off and not st.hands_off.startswith(EXTERNAL):
         if (_since(now, st.on_changed) or 0) < 3600:
             out.status, out.reason = "hands_off", st.hands_off
             return out

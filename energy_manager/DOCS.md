@@ -69,7 +69,7 @@ Every change is a Tesla Fleet API command, which uses up the $10 monthly allowan
 - **Daily limits:** at most 40 commands and 4 starts. The last command is kept back so charging can always be stopped.
 - **Live:** it runs even while the rest of the app is in shadow mode.
 - **Hot water first:** while the old automations run the loads, it keeps back the hot water's start threshold until the hot water has had its daily minimum.
-- **Overnight top-ups** stay with the car's own charging schedule unless "tesla_grid_topups" is turned on. Fast mode and trip charges still start the car.
+- **Off-peak hours are left alone:** no commands are sent and the car's own charging schedule does the top-up, unless "tesla_grid_topups" is turned on. Fast mode and trip charges still start the car. When the car's schedule finishes, solar following picks up straight away.
 - **Hands off:** charging started from the car or the Tesla app is left alone. Charging stopped there isn't restarted for an hour.
 
 The car only reports about every 10 minutes, so the app trusts the current it last set.
