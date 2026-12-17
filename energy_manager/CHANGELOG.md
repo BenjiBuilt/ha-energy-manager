@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.6
+
+- **The car now appears across the app,** not only on its own page:
+  - **Where the energy went** (Today and History): the car's charging energy, from its own charging current × voltage (wall side), counted only while it's at home. For periods older than the location history, an hour where it would be more than the house used is treated as away.
+  - **Power through the day** (Today) and the **Today so far** chart (Now) have a dashed line for the car's charging power at home.
+  - **Managed loads – when they ran** (Today) has a charging row: when the car really charged at home, next to the starts and stops Energy Manager decided.
+
 ## 0.9.5
 
 - **Phone layout:** the 0.9.3 wall tablet layout now only applies on wide screens. A phone that opens the panel through the tablet link no longer loses the page tabs or the "Using now" names. On phones:

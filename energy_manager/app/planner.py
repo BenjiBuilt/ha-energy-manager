@@ -368,7 +368,8 @@ class Planner:
                 s["runs"].append({"load": "car", "source": "grid", "h": n * car_mod.SLOT_MIN / 60})
         return plan
 
-def _on_fraction_by_hour(rows: list[dict], start: datetime, end: datetime, tz) -> dict[int, float]:
+def _on_fraction_by_hour(rows: list[dict], start: datetime, end: datetime, tz,
+                         on_state: str = "on") -> dict[int, float]:
     """Turn a switch's history into {hour start ms: fraction of the hour it was on}."""
     from .ha import parse_ts
     spans = []
@@ -380,7 +381,7 @@ def _on_fraction_by_hour(rows: list[dict], start: datetime, end: datetime, tz) -
         when = max(when, start)
         if prev_on:
             spans.append((prev_t, when))
-        prev_on = (row.get("s") or row.get("state")) == "on"
+        prev_on = (row.get("s") or row.get("state")) == on_state
         prev_t = when
     if prev_on:
         spans.append((prev_t, end))

@@ -149,6 +149,9 @@ class Api:
             if l.get("power_sensor"):
                 ids[l["power_sensor"]] = "dev:" + l["id"]
 
+        car = cfg.get("car") or {}
+        car_amps = car.get("charge_amps") if car.get("enabled") else None
+
         async def fetch():
             stats = await self.s.ha.statistics(list(ids), start, end, "5minute", ["mean"])
             out: dict[str, list] = {}
@@ -158,12 +161,68 @@ class Api:
                     continue
                 out[key] = [[r["start"], None if r.get("mean") is None else round(r["mean"])]
                             for r in rows]
+            if car_amps:
+                try:
+                    out["car"] = await self._car_power(car, start, end)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Car power history failed: %s", err)
             return {"date": day.isoformat(), "series": out,
                     "names": {**{"solar:" + a["id"]: a["name"] for a in cfg["solar"]},
-                              **{"dev:" + d["id"]: d["name"] for d in cfg["devices"] + cfg["loads"]}},
+                              **{"dev:" + d["id"]: d["name"] for d in cfg["devices"] + cfg["loads"]},
+                              "car": car.get("name") or "Car"},
                     "colours": {"solar:" + a["id"]: a.get("colour") for a in cfg["solar"]}}
         ttl = 120 if day == datetime.now(tz).date() else 3600
         return web.json_response(await self._cached(f"p:{day}", ttl, fetch))
+
+    async def _home_spans(self, car: dict, start: datetime, end: datetime) -> list[tuple[datetime, datetime]] | None:
+        """When the car was at home; None if there's no location to go by."""
+        from .ha import parse_ts
+        loc = car.get("location")
+        if not loc:
+            return None
+        rows = (await self.s.ha.history([loc], start, end)).get(loc, [])
+        if not rows:
+            return None
+        tz = self.s.engine.tz
+        spans, since = [], None
+        for row in rows:
+            stamp = row.get("lu") or row.get("lc") or row.get("last_changed")
+            when = datetime.fromtimestamp(stamp, tz) if isinstance(stamp, (int, float)) else parse_ts(stamp)
+            if when is None:
+                continue
+            when = max(when.astimezone(tz), start)
+            home = (row.get("s") or row.get("state")) == "home"
+            if home and since is None:
+                since = when
+            elif not home and since is not None:
+                spans.append((since, when))
+                since = None
+        if since is not None:
+            spans.append((since, end))
+        return spans
+
+    async def _car_power(self, car: dict, start: datetime, end: datetime) -> list[list]:
+        """5-minute charging power at home (W), from the car's current and voltage."""
+        from . import tesla_ctl
+        amps_id, volts_id = car["charge_amps"], tesla_ctl.cfg_get(car, "tesla_voltage")
+        stats = await self.s.ha.statistics([amps_id] + ([volts_id] if volts_id else []),
+                                           start, end, "5minute", ["mean", "max"])
+        fallback_v = float(car.get("voltage", 230)) * int(car.get("phases", 1))
+        volts = {r["start"]: r.get("max") for r in stats.get(volts_id, [])} if volts_id else {}
+        home = await self._home_spans(car, start, end)
+        out = []
+        for r in stats.get(amps_id, []):
+            amps = r.get("mean")
+            if amps is None:
+                out.append([r["start"], None])
+                continue
+            t = datetime.fromtimestamp(r["start"] / 1000, self.s.engine.tz)
+            if home is not None and not any(a <= t < b for a, b in home):
+                amps = 0.0
+            v = volts.get(r["start"])
+            v = v if v and v > 150 else fallback_v
+            out.append([r["start"], round(max(amps, 0) * v)])
+        return out
 
     async def timeline(self, request: web.Request) -> web.Response:
         """On-periods per load for a day: what really happened vs what the app decided."""
@@ -217,8 +276,57 @@ class Api:
                 rows.append({"id": load["id"], "name": load["name"],
                              "actual": spans(changes, initial),
                              "decided": spans(decided, d_initial)})
+            car = self.s.settings.data.get("car") or {}
+            if car.get("enabled") and car.get("charging_state"):
+                try:
+                    rows.append(await car_row(car, entries))
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Car timeline failed: %s", err)
             return {"date": day.isoformat(), "start": start.isoformat(),
                     "end": (start + timedelta(days=1)).isoformat(), "rows": rows}
+
+        async def car_row(car: dict, entries: list[dict]) -> dict:
+            ent = car["charging_state"]
+            hist = await self.s.ha.history([ent], start, end)
+            changes, initial = [], False
+            for i, row in enumerate(hist.get(ent, [])):
+                stamp = row.get("lu") or row.get("lc") or row.get("last_changed")
+                when = datetime.fromtimestamp(stamp, tz) if isinstance(stamp, (int, float)) else parse_ts(stamp)
+                if when is None:
+                    continue
+                on = (row.get("s") or row.get("state")) in ("charging", "starting")
+                if i == 0 and when <= start:
+                    initial = on
+                    continue
+                changes.append((when.astimezone(tz), on))
+            actual = spans(changes, initial)
+            home = await self._home_spans(car, start, end)
+            if home is not None:  # charging away from home isn't the house's
+                clipped = []
+                for a, b in actual:
+                    a, b = datetime.fromisoformat(a), datetime.fromisoformat(b)
+                    for h0, h1 in home:
+                        lo, hi = max(a, h0), min(b, h1)
+                        if hi > lo:
+                            clipped.append([lo.isoformat(), hi.isoformat()])
+                actual = clipped
+            decided = []
+            for e in entries:
+                if e.get("load") != "car":
+                    continue
+                text = e.get("reason") or ""
+                if e.get("action") == "tesla" and text.startswith("Started"):
+                    decided.append((datetime.fromisoformat(e["t"]), True))
+                elif e.get("action") == "tesla" and text.startswith("Stopped"):
+                    decided.append((datetime.fromisoformat(e["t"]), False))
+                elif e.get("action") == "current":
+                    try:
+                        amps = int(text.split("→")[1].strip().split(" ")[0])
+                    except (IndexError, ValueError):
+                        continue
+                    decided.append((datetime.fromisoformat(e["t"]), amps > 0))
+            return {"id": "car", "name": f"{car.get('name') or 'Car'} charging",
+                    "actual": actual, "decided": spans(decided, bool(decided) and not decided[0][1])}
         ttl = 30 if day == datetime.now(tz).date() else 3600
         return web.json_response(await self._cached(f"tl:{day}", ttl, fetch))
 

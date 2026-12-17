@@ -106,3 +106,29 @@ async def test_small_downward_drift_after_a_session_is_not_a_new_session(tmp_pat
     today = d["daily"][-1]
     total = today["solar_kwh"] + today["offpeak_kwh"] + today["peak_kwh"]
     assert total == pytest.approx(0.48 + 0.42, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_car_energy_by_hour_counts_only_time_at_home(tmp_path):
+    from app.history import History
+    h = PageHouse(tmp_path, "2026-12-17T15:00:00")
+    h.settings.data["car"]["tesla_voltage"] = "sensor.car_volts"
+    t9, t10, t11 = (int(ts(f"2026-12-17T{x}:00") * 1000) for x in ("09", "10", "11"))
+
+    async def statistics(ids, start, end, period, types):
+        return {"sensor.car_amps": [{"start": t9, "mean": 10.0}, {"start": t10, "mean": 10.0}, {"start": t11, "mean": 0.0}],
+                "sensor.car_volts": [{"start": t9, "max": 240.0}, {"start": t10, "max": 0.0}]}
+
+    async def history(entity_ids, start, end=None):
+        # home until 10:30, then away
+        return {"device_tracker.car": [{"s": "home", "lu": ts("2026-12-17T00:00")},
+                                       {"s": "not_home", "lu": ts("2026-12-17T10:30")}]}
+
+    h.ha.statistics = statistics
+    h.ha.history = history
+    hist = History(h.ha, h.settings, lambda: h.tariff, h.forecaster)
+    start = datetime.fromisoformat("2026-12-17T00:00:00").replace(tzinfo=TZ)
+    out = await hist._car_hours(h.settings.data["car"], start, start + timedelta(days=1))
+    assert out[t9] == pytest.approx(2.4)          # 10 A x 240 V for the whole hour at home
+    assert out[t10] == pytest.approx(10 * 230 / 1000 * 0.5)  # no voltage that hour: nominal 230 V, home half the hour
+    assert t11 not in out

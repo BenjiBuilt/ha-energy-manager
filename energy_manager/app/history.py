@@ -106,6 +106,34 @@ class History:
                                 "partial": p_until < p_end}
         return data
 
+    async def _car_hours(self, car: dict, start: datetime, end: datetime) -> dict[int, float]:
+        """kWh the car drew at home per hour, from its charging current and voltage."""
+        from . import tesla_ctl
+        amps_id = car["charge_amps"]
+        volts_id = tesla_ctl.cfg_get(car, "tesla_voltage")
+        ids = [amps_id] + ([volts_id] if volts_id else [])
+        stats = await self.ha.statistics(ids, start, end, "hour", ["mean", "max"])
+        fallback_v = float(car.get("voltage", 230)) * int(car.get("phases", 1))
+        volts = {r["start"]: r.get("max") for r in stats.get(volts_id, [])} if volts_id else {}
+        home = None
+        if car.get("location") and (end - start) <= timedelta(days=45):
+            hist = await self.ha.history([car["location"]], start, end)
+            rows = hist.get(car["location"], [])
+            if rows:
+                home = _on_fraction_by_hour(rows, start, end, self.tz, on_state="home")
+        out = {}
+        for r in stats.get(amps_id, []):
+            amps = r.get("mean") or 0.0
+            if amps <= 0:
+                continue
+            v = volts.get(r["start"])
+            v = v if v and v > 150 else fallback_v
+            kwh = amps * v / 1000
+            if home is not None:
+                kwh *= min(home.get(r["start"], 0.0), 1.0)
+            out[r["start"]] = kwh
+        return out
+
     async def _collect(self, start: datetime, end: datetime, bucket: str,
                        totals_only: bool = False) -> dict[str, Any]:
         tz = self.tz
@@ -165,6 +193,16 @@ class History:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("History for switch loads failed: %s", err)
 
+        # The car: its own charging current x voltage (wall side), only while it's at home
+        car = self.settings.data.get("car") or {}
+        names_extra: dict[str, str] = {}
+        if car.get("enabled") and car.get("charge_amps"):
+            try:
+                consumers["car"] = await self._car_hours(car, start, end)
+                names_extra["car"] = car.get("name") or "Car"
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Car charging history failed: %s", err)
+
         hours = sorted(set(imp) | set(exp) | {ts for s in solar.values() for ts in s})
         buckets: dict[str, dict[str, Any]] = {}
         totals: dict[str, Any] = defaultdict(float)
@@ -200,6 +238,10 @@ class History:
             bands[band]["cost_c"] += i * imp_c
             for cid, ser in consumers.items():
                 v = max(ser.get(ts, 0.0), 0.0)
+                if cid == "car" and v > 0:
+                    # Charging the house didn't pay for (away from home, beyond what the
+                    # location history covers) can't be more than the house used that hour
+                    v = 0.0 if v > house + 0.3 else min(v, house)
                 b["consumers"][cid] += v
                 consumer_totals[cid] += v
             days_seen.add(when.date())
@@ -256,6 +298,6 @@ class History:
         return {"buckets": sorted(buckets.values(), key=lambda b: b["t"]), "totals": t,
                 "names": {
                     "solar": {a["id"]: a["name"] for a in arrays},
-                    "consumers": {i["id"]: i["name"] for i in devices + loads},
+                    "consumers": {**{i["id"]: i["name"] for i in devices + loads}, **names_extra},
                     "colours": {a["id"]: a.get("colour") for a in arrays},
                 }}

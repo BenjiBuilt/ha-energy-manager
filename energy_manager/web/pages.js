@@ -103,7 +103,7 @@ function consumersCard(t, names) {
       <span>${esc(id === "__other" ? "Everything else" : names[id] || id)}</span>
       <div class="bar" style="height:10px"><span style="width:${(v / max) * 100}%;background:var(--home)"></span></div>
       <span class="num r" style="text-align:right">${EM.fmtKWh(v, 1)} <span class="muted small">${t.house ? fmtPct(v / t.house) : ""}</span></span></div>`).join("")}
-    <div class="small muted">Hot water is worked out from run time × element power until it has its own meter.</div></div>`;
+    <div class="small muted">Hot water is worked out from run time × element power until it has its own meter.${names.car ? ` ${esc(names.car)} is from the car's own charging current, counted only while it's at home.` : ""}</div></div>`;
 }
 
 function bandsCard(t) {
@@ -137,10 +137,12 @@ async function powerCharts(day, hostPower, hostGrid) {
   const solarAt = new Map();
   arrays.forEach((a) => (p.series["solar:" + a.id] || []).forEach(([t, v]) => solarAt.set(t, (solarAt.get(t) || 0) + (v || 0))));
   const home = grid.map(([t, v]) => [t, v === null ? null : Math.max((solarAt.get(t) || 0) + v, 0)]);
-  EM.timeChart(hostPower, { start, end, height: 260, label: "Solar and home power", series: [...solarSeries, { name: "Home use", colour: "var(--home)", kind: "line", data: home }] });
+  const carSeries = p.series.car && p.series.car.some(([, v]) => v > 50)
+    ? [{ name: `${p.names?.car || "Car"} charging`, colour: "var(--ink-2)", kind: "dash", data: p.series.car }] : [];
+  EM.timeChart(hostPower, { start, end, height: 260, label: "Solar and home power", series: [...solarSeries, { name: "Home use", colour: "var(--home)", kind: "line", data: home }, ...carSeries] });
   EM.timeChart(hostGrid, { start, end, height: 150, label: "Grid power", yFmt: (v) => (v >= 0 ? `Import ${fmtW(v, 1)}` : `Export ${fmtW(-v, 1)}`),
     series: [{ name: "Grid", colour: "var(--grid)", kind: "line", data: grid }] });
-  return { arrays };
+  return { arrays, car: carSeries.length ? carSeries[0].name : null };
 }
 
 async function timelineCard(day, host) {
@@ -184,11 +186,12 @@ EM.pages.today = {
     const arrays = EM.state.settings.solar;
     $("#t-leg").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name + " solar", colour: EM.solarColour(i) })), { name: "Home use", colour: "var(--home)", kind: "line" }]);
     $("#t-solar-leg").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name, colour: EM.solarColour(i) })), { name: "Forecast", colour: "var(--forecast)", kind: "dash" }]);
-    const [data] = await Promise.all([
+    const [data, pc] = await Promise.all([
       api(`api/history?period=day&date=${day}`),
       powerCharts(day, $("#t-power"), $("#t-grid")),
       timelineCard(day, $("#t-tl")),
     ]);
+    if (pc?.car) $("#t-leg").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name + " solar", colour: EM.solarColour(i) })), { name: "Home use", colour: "var(--home)", kind: "line" }, { name: pc.car, colour: "var(--ink-2)", kind: "dash" }]);
     $("#t-kpis").innerHTML = kpiRow(data.totals, data);
     $("#t-cmp").innerHTML = compareNote(data);
     if (isToday && data.forecast_hours) {

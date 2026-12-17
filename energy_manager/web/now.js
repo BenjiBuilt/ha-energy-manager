@@ -450,7 +450,14 @@ function drawToday(p) {
   arrays.forEach((a) => (p.series["solar:" + a.id] || []).forEach(([t, v]) => solarAt.set(t, (solarAt.get(t) || 0) + (v || 0))));
   const home = clip(p.series.grid).map(([t, v]) => [t, v === null ? null : Math.max((solarAt.get(t) || 0) + v, 0)]);
   series.push({ name: "Home use", colour: "var(--home)", kind: "line", data: home });
-  $("#now-legend").innerHTML = EM.legend([...arrays.map((a, i) => ({ name: a.name, colour: EM.solarColour(i) })), { name: "Home use", colour: "var(--home)", kind: "line" }]);
+  const legend = [...arrays.map((a, i) => ({ name: a.name, colour: EM.solarColour(i) })), { name: "Home use", colour: "var(--home)", kind: "line" }];
+  const car = clip(p.series.car);
+  if (car.some(([, v]) => v > 50)) {
+    const name = `${p.names?.car || "Car"} charging`;
+    series.push({ name, colour: "var(--ink-2)", kind: "dash", data: car });
+    legend.push({ name, colour: "var(--ink-2)", kind: "dash" });
+  }
+  $("#now-legend").innerHTML = EM.legend(legend);
   EM.timeChart($("#now-chart"), { start, end, height: 170, label: "Today", series, ticks: 3 });
 }
 
