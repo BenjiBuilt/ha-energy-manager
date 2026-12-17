@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+- **Spare solar gauge:** the big number is now the solar really left over. The part the hot water, pool and car are already using shows in teal on the arc, with "+ x kW in use" underneath.
+  - Before, the number was the total available to the managed loads, including what they were already drawing. With Tessy charging at 2.1 kW it read "2.2 kW spare" while the house was buying 155 W.
+  - The load start marks still sit against the total available, which is what Energy Manager decides on.
+
 ## 0.9.3
 
 - **Wall tablet layout:** the Now page now fits on one screen with no scrolling: power flow, using now, spare solar, the hot water, pool and car tiles, and today's totals. To make room:

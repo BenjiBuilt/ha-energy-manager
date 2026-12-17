@@ -142,35 +142,54 @@ function usingNow(live) {
 
 // ---------------------------------------------------------------- spare-solar gauge
 function gauge(live) {
-  const spare = live.engine.snapshot?.base_spare_avg_w;
+  // The engine shares out "solar available to the managed loads": what's being exported plus
+  // what the hot water, pool and car are drawing right now. Show both parts, so the big number
+  // is what's really left over and the part already in use is visible on the arc.
+  const snap = live.engine.snapshot || {};
+  const total = snap.base_spare_avg_w;
+  const has = total !== null && total !== undefined;
+  const car = live.engine.car || {};
+  const carName = EM.state.settings?.car?.name || "Car";
+  const users = (live.engine.loads || []).filter((l) => l.actual_on && l.heating !== false && (l.power_w ?? l.rated_power_w ?? 0) > 15)
+    .map((l) => ({ name: l.name, w: l.power_w ?? l.rated_power_w ?? 0 }));
+  if ((car.charging_w || 0) > 15) users.push({ name: carName, w: car.charging_w });
+  const used = has ? Math.min(Math.max(snap.managed_actual_w ?? users.reduce((a, u) => a + u.w, 0), 0), Math.max(total, 0)) : 0;
+  const free = has ? total - used : null;
   const loads = (EM.state.settings?.loads || []).filter((l) => l.start_spare_w);
   const maxT = Math.max(...loads.map((l) => l.start_spare_w), 1000);
-  const max = Math.ceil((Math.max(maxT * 1.35, spare || 0) / 1000)) * 1000;
-  const W = 300, H = 178, cx = 150, cy = 150, r = 118, sw = 16;
+  const max = Math.ceil((Math.max(maxT * 1.35, total || 0) / 1000)) * 1000;
+  const W = 300, H = 192, cx = 150, cy = 150, r = 118, sw = 16;
   const pt = (f, rr = r) => { const a = Math.PI * (1 - f); return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)]; };
   const arc = (f0, f1, rr = r) => { const [x0, y0] = pt(f0, rr), [x1, y1] = pt(f1, rr); return `M${x0.toFixed(1)},${y0.toFixed(1)} A${rr},${rr} 0 0 1 ${x1.toFixed(1)},${y1.toFixed(1)}`; }; // a gauge arc never passes 180°, so never the large arc
-  const f = spare === null || spare === undefined ? 0 : Math.min(Math.max(spare / max, 0), 1);
+  const clamp = (v) => Math.min(Math.max(v / max, 0), 1);
+  const fTotal = has ? clamp(total) : 0, fUsed = clamp(used);
   let s = `<svg viewBox="0 0 ${W} ${H}" class="gauge-svg" role="img" aria-label="Spare solar">
     <defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="var(--solar-1)" stop-opacity=".55"/><stop offset="1" stop-color="var(--solar-1)"/></linearGradient></defs>
     <path d="${arc(0, 1)}" fill="none" stroke="var(--track)" stroke-width="${sw}" stroke-linecap="round"/>
-    ${f > 0.005 ? `<path d="${arc(0, Math.max(f, 0.01))}" fill="none" stroke="url(#gg)" stroke-width="${sw}" stroke-linecap="round"/>` : ""}`;
+    ${fTotal > 0.005 ? `<path d="${arc(0, Math.max(fTotal, 0.01))}" fill="none" stroke="url(#gg)" stroke-width="${sw}" stroke-linecap="round"/>` : ""}
+    ${fUsed > 0.005 ? `<path d="${arc(0, Math.max(Math.min(fUsed, fTotal), 0.01))}" fill="none" stroke="var(--home)" stroke-width="${sw}" stroke-linecap="round"><title>${esc(fmtW(used, 1))} in use</title></path>` : ""}`;
   loads.forEach((l) => {
     const tf = Math.min(l.start_spare_w / max, 1);
     const [x0, y0] = pt(tf, r - sw / 2 - 3), [x1, y1] = pt(tf, r + sw / 2 + 3);
     const [lx, ly] = pt(tf, r + sw / 2 + 16);
-    const met = (spare || 0) >= l.start_spare_w;
+    const met = (total || 0) >= l.start_spare_w;
     s += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${met ? "var(--ink)" : "var(--ink-3)"}" stroke-width="2.5" stroke-linecap="round"/>
       ${iconAt(l.icon, lx - 9, ly - 9, 18, met ? "var(--ink)" : "var(--ink-3)")}`;
   });
-  const importing = spare !== null && spare !== undefined && spare < 0;
   const dark = (live.solar_w || 0) < 50;
-  s += `<text x="${cx}" y="${cy - 30}" text-anchor="middle" class="g-val">${spare === null || spare === undefined || dark ? "0" : importing ? kw(-spare) : kw(spare)}<tspan class="g-unit"> ${dark ? "W" : unit(spare)}</tspan></text>
-    <text x="${cx}" y="${cy - 6}" text-anchor="middle" class="g-lbl">${dark ? "no solar right now" : importing ? "short of solar" : "spare solar"}</text>
+  const short = has && free < -50;
+  const big = !has || dark ? 0 : Math.abs(free) < 50 ? 0 : Math.abs(free);
+  s += `<text x="${cx}" y="${cy - 34}" text-anchor="middle" class="g-val">${kw(big)}<tspan class="g-unit"> ${big ? unit(big) : "W"}</tspan></text>
+    <text x="${cx}" y="${cy - 10}" text-anchor="middle" class="g-lbl">${dark ? "no solar right now" : short ? "short of solar" : "spare solar left over"}</text>
+    ${used > 15 && !dark ? `<text x="${cx}" y="${cy + 12}" text-anchor="middle" class="g-used">+ ${fmtW(used, 1)} in use</text>` : ""}
     <text x="${cx - r}" y="${cy + 22}" text-anchor="middle" class="tick">0</text><text x="${cx + r}" y="${cy + 22}" text-anchor="middle" class="tick">${max / 1000} kW</text></svg>`;
   // one-line explanation
-  const running = (live.engine.loads || []).filter((l) => l.decision_on).map((l) => l.name);
+  const names = users.map((u) => u.name);
+  const join = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0]);
+  let line = !names.length ? "Nothing managed is drawing power."
+    : dark || !has || total < 50 ? `${join(names)} ${names.length > 1 ? "are" : "is"} on.`
+    : `${join(names)} ${names.length > 1 ? "are" : "is"} using ${fmtW(used, 1)} of the ${fmtW(total, 1)} available to them.`;
   const next = loads.filter((l) => !(live.engine.loads || []).find((x) => x.id === l.id && x.decision_on)).sort((a, b) => a.priority - b.priority)[0];
-  let line = running.length ? `${running.join(" and ")} ${running.length > 1 ? "are" : "is"} running.` : "Nothing managed is running.";
   if (next) line += ` ${next.name} starts at ${fmtW(next.start_spare_w, 1)}.`;
   return s + `<div class="gauge-note">${esc(line)}</div>`;
 }
