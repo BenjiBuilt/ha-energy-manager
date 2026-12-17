@@ -256,11 +256,26 @@ class Engine:
 
     # --------------------------------------------------------------- inputs
     def _grid_w(self) -> float | None:
+        """Grid power, + importing. Prefers the inverter's 10-second power-flow
+        import/export pair over the smart meter (which updates once a minute)."""
         site = self.settings.data["site"]
+        imp, exp = site.get("grid_power_import"), site.get("grid_power_export")
+        if imp and exp:
+            i, e = self.ha.power_w(imp), self.ha.power_w(exp)
+            if i is not None and e is not None:
+                return i - e
         value = self.ha.power_w(site["grid_power"])
         if value is None:
             return None
         return value if site.get("grid_import_positive", True) else -value
+
+    def _grid_age_s(self) -> float | None:
+        site = self.settings.data["site"]
+        imp, exp = site.get("grid_power_import"), site.get("grid_power_export")
+        if imp and exp and self.ha.power_w(imp) is not None and self.ha.power_w(exp) is not None:
+            ages = [a for a in (self.ha.age_s(imp), self.ha.age_s(exp)) if a is not None]
+            return min(ages) if ages else None
+        return self.ha.age_s(site["grid_power"])
 
     def _load_power(self, cfg: dict, state: LoadState, on: bool) -> float:
         """Power a load draws (or would draw) when on."""
@@ -295,7 +310,7 @@ class Engine:
         self._roll_day(now)
 
         grid = self._grid_w()
-        age = self.ha.age_s(site["grid_power"])
+        age = self._grid_age_s()
         self.stale = grid is None or (age is not None and age > site.get("stale_after_s", 60)) \
             or not self.ha.connected.is_set()
 

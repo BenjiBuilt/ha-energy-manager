@@ -23,6 +23,9 @@ DEFAULTS: dict[str, Any] = {
         "name": "Home",
         "grid_power": "sensor.smart_meter_63a_1_real_power",
         "grid_import_positive": True,
+        # Faster live grid reading (Fronius power flow, every 10 s): used when both are set
+        "grid_power_import": "sensor.solarnet_power_grid_import",
+        "grid_power_export": "sensor.solarnet_power_grid_export",
         "grid_import_energy": "sensor.smart_meter_63a_1_real_energy_consumed",
         "grid_export_energy": "sensor.smart_meter_63a_1_real_energy_produced",
         "house_energy": "sensor.house_energy_total",

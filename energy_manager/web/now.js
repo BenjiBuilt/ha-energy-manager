@@ -348,7 +348,7 @@ function todayKpis(t, fc) {
 let lastSig = null, lastPowerT = 0;
 
 EM.pages.now = {
-  refresh: 5000,
+  refresh: 3000,
   async render(main) {
     const live = await api("api/live");
     EM.updateHeader(live);

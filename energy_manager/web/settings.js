@@ -13,6 +13,8 @@ const SITE = [
   ["name", "Site name", "text"],
   ["grid_power", "Grid power sensor", "entity:sensor", "Positive = buying from the grid (flip below if yours is the other way)"],
   ["grid_import_positive", "Grid sensor is positive when importing", "bool"],
+  ["grid_power_import", "Live grid import (faster, optional)", "entity:sensor", "With the export sensor below, used instead of the grid sensor for live control. Fronius power flow updates every 10 s; the smart meter once a minute"],
+  ["grid_power_export", "Live grid export (faster, optional)", "entity:sensor"],
   ["grid_import_energy", "Grid import energy (kWh total)", "entity:sensor"],
   ["grid_export_energy", "Grid export energy (kWh total)", "entity:sensor"],
   ["house_power", "Home consumption power", "entity:sensor", "Used to learn your typical load for the plan"],

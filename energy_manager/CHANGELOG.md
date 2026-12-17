@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.4
+
+- Live grid power now comes from the Fronius power-flow import/export sensors, which update every 10 s, instead of the smart meter, which updates once a minute. This covers control and the Now page. Both can be changed in Settings → Site.
+- The Now page refreshes every 3 s (was 5 s).
+
 ## 0.8.3
 
 - Tesla control rides through short dips, such as the hot-water thermostat kicking in for a couple of minutes or a passing cloud:

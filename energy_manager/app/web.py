@@ -77,7 +77,9 @@ class Api:
                           "w": ha.power_w(array.get("power")), "kwp": array.get("kwp")})
         devices = [{"id": d["id"], "name": d["name"], "icon": d.get("icon"),
                     "w": ha.power_w(d.get("power"))} for d in cfg["devices"]]
-        grid = s.engine.snapshot.get("grid_w")
+        grid = s.engine._grid_w()
+        if grid is None:
+            grid = s.engine.snapshot.get("grid_w")
         solar_w = sum(a["w"] or 0 for a in solar)
         house_w = None if grid is None else max(solar_w + grid, 0)
         status = s.engine.status()
