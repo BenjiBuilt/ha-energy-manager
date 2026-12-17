@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- Car page: fixed "Charging by day" overcounting. After a session the car's "energy added" figure drifts down a little (7.78 → 7.74 → 7.72…), and each dip was being read as a new session. Only a real reset now counts.
+- The car hero no longer repeats the "left alone" reason twice. "none yet" no longer shows next to a non-zero command count.
+
 ## 0.9.1
 
 - Car page: charging done away from home (work, Superchargers) is now shown separately in grey in "Charging by day". It is no longer counted as spare solar, and it is left out of the cost.

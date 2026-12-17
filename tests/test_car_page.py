@@ -83,3 +83,26 @@ async def test_charging_away_from_home_is_kept_separate(tmp_path):
     today = d["daily"][-1]
     assert today["away_kwh"] == pytest.approx(6.0, abs=0.01)
     assert today["solar_kwh"] == 0 and today["cost_c"] == 0
+
+
+@pytest.mark.asyncio
+async def test_small_downward_drift_after_a_session_is_not_a_new_session(tmp_path):
+    h = PageHouse(tmp_path, "2026-12-17T15:00:00")
+    # real pattern from the car: 7.78 at 06:01, then drifting 7.74, 7.72, 7.68, 7.64, then 8.06
+    added = [("2026-12-17T05:51", 7.3), ("2026-12-17T06:01", 7.78), ("2026-12-17T06:11", 7.74),
+             ("2026-12-17T06:21", 7.72), ("2026-12-17T06:31", 7.68), ("2026-12-17T06:41", 7.64),
+             ("2026-12-17T06:51", 8.06)]
+    hist = {"sensor.car_added": [{"s": str(v), "lu": ts(t)} for t, v in added]}
+
+    async def history(entity_ids, start, end=None):
+        return {e: hist[e] for e in entity_ids if e in hist}
+
+    async def statistics(ids, start, end, period, types):
+        return {ids[0]: []}
+
+    h.ha.history = history
+    h.ha.statistics = statistics
+    d = await car_page.build(SimpleNamespace(engine=h.engine, ha=h.ha, settings=h.settings), days=2)
+    today = d["daily"][-1]
+    total = today["solar_kwh"] + today["offpeak_kwh"] + today["peak_kwh"]
+    assert total == pytest.approx(0.48 + 0.42, abs=0.01)

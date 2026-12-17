@@ -88,7 +88,12 @@ async def build(app_state, days: int = 14) -> dict[str, Any]:
         if n is None:
             continue
         if prev_v is not None:
-            inc = n - prev_v if n >= prev_v else n  # a new session starts from 0
+            if n >= prev_v:
+                inc = n - prev_v
+            elif n <= 0.3 or n < prev_v * 0.5:
+                inc = n  # a new session starts again from 0
+            else:
+                inc = 0.0  # the car's own figure drifts down a little after a session; not a reset
             if inc > 0.001:
                 chunks.append((prev_t, t, inc))
         prev_t, prev_v = t, n

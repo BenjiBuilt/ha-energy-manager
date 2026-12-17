@@ -79,7 +79,7 @@ EM.pages.car = {
     // ---- Tesla connection card
     const conn = tesla ? `
       <div class="cn-rows">
-        <div class="cn-row"><span>Commands today</span><b>${ts.commands || 0} of ${cfg.tesla_max_commands || 40}</b><small>${ts.last ? `last: ${esc(ts.last)}` : "none yet"}</small></div>
+        <div class="cn-row"><span>Commands today</span><b>${ts.commands || 0} of ${cfg.tesla_max_commands || 40}</b><small>${ts.last ? `last: ${esc(ts.last)}` : ts.commands ? "" : "none yet"}</small></div>
         <div class="cn-row"><span>Wake-ups today</span><b>${ts.wakes || 0} of ${cfg.tesla_max_wakes || 6}</b><small>starts ${ts.starts || 0} of ${cfg.tesla_max_starts || 4}</small></div>
         <div class="cn-row"><span>API cost today</span><b>about US$${(ts.cost_usd || 0).toFixed(2)}</b><small>of the $10 monthly allowance</small></div>
         <div class="cn-row"><span>Last report from ${esc(name)}</span><b>${esc(ago(ent.charging_state?.updated))}</b><small>the car reports about every 10 min while awake</small></div>
@@ -101,7 +101,7 @@ EM.pages.car = {
         <div class="car-hero-main">
           <div class="car-hero-top"><div><h2 class="car-title">${esc(name)}</h2><div class="sub">${esc(where)} · ${plugTxt}${limit ? ` · charge limit ${limit}%` : ""}</div></div>${chip}</div>
           <div class="car-now">${esc(nowLine)}</div>
-          <div class="car-reason">${esc(car.reason || "")}</div>
+          ${takeover ? "" : `<div class="car-reason">${esc(car.reason || "")}</div>`}
           ${takeover}${trip}
           <div class="tile-actions" style="margin-top:12px">${EM.modeSeg("car", cfg.mode, false, EM.CAR_MODES)}<button class="btn trip-btn" data-trip-open>Trip charge…</button></div>
           <div class="small muted" style="margin-top:8px"><b>Solar only</b> charges only from spare solar. <b>Smart</b> also makes sure each morning's minimum is met. <b>Fast</b> charges at full current now.</div>
