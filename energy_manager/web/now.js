@@ -58,8 +58,13 @@ function particleCount(w) { return w < 15 ? 0 : w < 600 ? 1 : w < 2000 ? 2 : w <
 function particleDur(w) { return Math.max(1.1, 3.6 - Math.log10(Math.max(w, 10)) * 0.62).toFixed(1); }
 
 function flowSvg(live, m) {
-  const W = 520, H = 400, R = 58;
-  const S = { x: 260, y: 78 }, G = { x: 84, y: 300 }, Hm = { x: 436, y: 300 };
+  // The tablet gets a flatter layout so the flow, spare solar, the device tiles and today's
+  // totals all fit on one screen.
+  const compact = document.body.classList.contains("tablet");
+  const W = 520, R = compact ? 54 : 58;
+  const S = { x: 260, y: compact ? 64 : 78 };
+  const G = { x: 84, y: compact ? 236 : 300 }, Hm = { x: 436, y: G.y };
+  const top = S.y - R - 6, H = G.y + R + 6 - top;
   const paths = {
     s2h: `M${S.x + 40},${S.y + 44} Q ${Hm.x - 20},${S.y + 70} ${Hm.x - 22},${Hm.y - R - 6}`,
     s2g: `M${S.x - 40},${S.y + 44} Q ${G.x + 20},${S.y + 70} ${G.x + 22},${G.y - R - 6}`,
@@ -70,7 +75,7 @@ function flowSvg(live, m) {
     { id: "s2g", w: m.exp, colour: "var(--export)" },
     { id: "g2h", w: m.imp, colour: "var(--grid)" },
   ];
-  let s = `<svg viewBox="0 0 ${W} ${H}" class="flow-svg" role="img" aria-label="Power flow"><defs>
+  let s = `<svg viewBox="0 ${top} ${W} ${H}" class="flow-svg" role="img" aria-label="Power flow"><defs>
     <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
     ${Object.entries(paths).map(([k, d]) => `<path id="fp-${k}" d="${d}"/>`).join("")}</defs>`;
   flows.forEach((f) => {
@@ -81,7 +86,8 @@ function flowSvg(live, m) {
       s += `<circle r="4.5" fill="${f.colour}" filter="url(#glow)"><animateMotion dur="${dur}s" repeatCount="indefinite" begin="${((i * dur) / n).toFixed(2)}s" calcMode="linear"><mpath href="#fp-${f.id}"/></animateMotion></circle>`;
     }
     if (on) {
-      const mid = { s2h: [S.x + 128, S.y + 92], s2g: [S.x - 128, S.y + 92], g2h: [(G.x + Hm.x) / 2, G.y - 12] }[f.id];
+      const dy = compact ? 78 : 92;
+      const mid = { s2h: [S.x + 128, S.y + dy], s2g: [S.x - 128, S.y + dy], g2h: [(G.x + Hm.x) / 2, G.y - 12] }[f.id];
       s += `<text class="flow-lbl" x="${mid[0]}" y="${mid[1]}" text-anchor="middle" data-f="${f.id}">${fmtW(f.w, 1)}</text>`;
     }
   });
@@ -170,22 +176,22 @@ function gauge(live) {
 }
 
 // ---------------------------------------------------------------- price
-function priceCard(live, plan) {
+// Kept small: the off-peak hours are mostly overnight, so this is a glance, not a feature.
+function priceStrip(live, plan) {
   const t = live.tariff;
   const slots = (plan?.slots || []).slice(0, 24);
   const lo = Math.min(...slots.map((x) => x.import_c), t.import_c), hi = Math.max(...slots.map((x) => x.import_c), t.import_c);
   const cheap = t.import_c <= lo + 0.01;
-  const ribbon = slots.length ? `<div class="ribbon">${slots.map((x, i) => {
+  const ribbon = slots.length ? `<div class="ribbon slim" aria-hidden="true">${slots.map((x) => {
       const fr = hi > lo ? (x.import_c - lo) / (hi - lo) : 0;
-      const d = new Date(x.t);
-      return `<div class="rb" title="${EM.time(x.t)} · ${fmtPrice(x.import_c)} ${esc(x.band)}" style="--f:${(0.25 + fr * 0.75).toFixed(2)}">${d.getHours() % 6 === 0 && i > 0 ? `<span>${d.toLocaleTimeString("en-AU", { hour: "numeric" }).replace(" ", "")}</span>` : ""}</div>`;
-    }).join("")}</div><div class="ribbon-key"><span>Now</span><span>next 24 h</span></div>` : "";
-  return `<div class="price-top">
-      <div><div class="price-big">${fmtPrice(t.import_c)}<small>/kWh</small></div>
-      <div class="muted">${esc(t.band || "Import")}${t.next ? ` until ${EM.time(t.next.t)}, then ${fmtPrice(t.next.import_c)}` : ""}</div></div>
-      <span class="chip ${cheap ? "good" : "warn"}">${cheap ? "Cheap now" : "Peak price"}</span>
-    </div>${ribbon}
-    <div class="price-foot"><span>Selling earns <b>${fmtPrice(t.export_c)}</b></span><span>${esc(t.plan || "")}</span></div>`;
+      return `<div class="rb" title="${EM.time(x.t)} · ${fmtPrice(x.import_c)} ${esc(x.band)}" style="--f:${(0.25 + fr * 0.75).toFixed(2)}"></div>`;
+    }).join("")}</div>` : "";
+  return `<div class="price-strip">
+      <div class="ps-row"><span class="ps-now"><b>${fmtPrice(t.import_c)}</b>/kWh <span class="chip ${cheap ? "good" : ""}">${cheap ? "Cheap now" : esc(t.band || "Now")}</span></span>
+        <span class="ps-next">${t.next ? `${fmtPrice(t.next.import_c)} from ${EM.time(t.next.t)}` : ""}</span></div>
+      ${ribbon}
+      <div class="ps-row ps-foot"><span>Selling earns ${fmtPrice(t.export_c)}</span><span>${esc(t.plan || "")}</span></div>
+    </div>`;
 }
 
 // ---------------------------------------------------------------- tiles
@@ -366,8 +372,7 @@ EM.pages.now = {
             <div class="panel-head"><h2>Right now</h2><span class="spacer"></span><span class="sub" id="now-updated"></span></div>
             <div class="hero-body"><div id="now-flow" class="flow-wrap"></div><div class="hero-side"><div class="side-title">Using now</div><div id="now-using"></div></div></div>
           </section>
-          <section class="panel now-gauge"><div class="panel-head"><h2>Spare solar</h2><span class="spacer"></span><span class="sub">2-min average</span></div><div id="now-gauge"></div></section>
-          <section class="panel now-price"><div class="panel-head"><h2>Electricity price</h2></div><div id="now-price"></div></section>
+          <section class="panel now-side"><div class="panel-head"><h2>Spare solar</h2><span class="spacer"></span><span class="sub">2-min average</span></div><div id="now-gauge"></div><div id="now-price"></div></section>
           <section class="now-tiles" id="now-tiles"></section>
           <section class="panel now-today"><div class="panel-head"><h2>Today so far</h2><span class="spacer"></span><a class="sub" href="#/today">Details →</a></div>
             <div id="now-kpis"></div><div id="now-legend"></div><div id="now-chart"></div></section>
@@ -407,7 +412,7 @@ EM.pages.now = {
       cached(`api/history?period=day&date=${today}`, 60000).catch(() => null),
       cached(`api/power?date=${today}`, 120000).catch(() => null),
     ]);
-    $("#now-price").innerHTML = priceCard(live, plan);
+    $("#now-price").innerHTML = priceStrip(live, plan);
     $("#now-kpis").innerHTML = todayKpis(hist?.totals, live.forecast);
     if (power && cache[`api/power?date=${today}`].t !== lastPowerT) {
       lastPowerT = cache[`api/power?date=${today}`].t;

@@ -94,6 +94,7 @@ class Api:
         return web.json_response({
             "version": __version__,
             "time": now.isoformat(timespec="seconds"),
+            "version": __version__,
             "connected": ha.connected.is_set(),
             "shadow": s.settings.shadow,
             "user": _user(request),

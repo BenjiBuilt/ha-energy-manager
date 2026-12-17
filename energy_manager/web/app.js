@@ -49,6 +49,11 @@ EM.applyTheme = () => {
 };
 
 EM.updateHeader = (live) => {
+  // A wall tablet keeps the page open for days: pick up a new version of the app by itself.
+  if (live.version) {
+    if (!EM.loadedVersion) EM.loadedVersion = live.version;
+    else if (live.version !== EM.loadedVersion && !document.querySelector(".modal")) { location.reload(); return; }
+  }
   const mode = EM.$("#mode-pill");
   if (!live.connected) { mode.className = "pill bad"; mode.innerHTML = `<span class="dot"></span><span>Offline</span>`; }
   else if (live.shadow) { mode.className = "pill shadow"; mode.innerHTML = `<span class="dot"></span><span>Shadow mode</span>`; }

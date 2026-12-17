@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.3
+
+- **Wall tablet layout:** the Now page now fits on one screen with no scrolling: power flow, using now, spare solar, the hot water, pool and car tiles, and today's totals. To make room:
+  - the header is a single row, with the tabs on the left and the price and mode on the right
+  - the shadow banner is hidden; the header's "Shadow mode" pill links to the report instead
+  - the power flow is flatter and the "Using now" list more compact
+  - the price shows only in the header pill
+- **Electricity price** is no longer its own card. It is now a small strip under the spare solar gauge with the price now, the next change, a slim 24 h ribbon and the selling price.
+- **Auto-reload:** an open page reloads by itself when the app is updated, so the tablet picks up new versions.
+
 ## 0.9.2
 
 - Car page: fixed "Charging by day" overcounting. After a session the car's "energy added" figure drifts down a little (7.78 → 7.74 → 7.72…), and each dip was being read as a new session. Only a real reset now counts.
