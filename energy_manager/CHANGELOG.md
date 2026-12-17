@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+
+- **Timeline car row:** Energy Manager's control is now counted from when it took over a charge (its first current change or take-over), not from midnight.
+
 ## 0.9.6
 
 - **The car now appears across the app,** not only on its own page:

@@ -315,7 +315,9 @@ class Api:
                 if e.get("load") != "car":
                     continue
                 text = e.get("reason") or ""
-                if e.get("action") == "tesla" and text.startswith("Started"):
+                if (e.get("action") == "tesla" and text.startswith(("Started", "Set "))) \
+                        or e.get("action") == "takeover":
+                    # a current change is only sent while it's charging under Energy Manager
                     decided.append((datetime.fromisoformat(e["t"]), True))
                 elif e.get("action") == "tesla" and text.startswith("Stopped"):
                     decided.append((datetime.fromisoformat(e["t"]), False))
