@@ -23,6 +23,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import car as car_mod
+from . import tesla_ctl
 from .ha import HAClient, parse_ts
 from .tariff import Tariff
 
@@ -121,6 +122,7 @@ class Engine:
         os.makedirs(self.log_dir, exist_ok=True)
         self.loads: dict[str, LoadState] = {}
         self.car = CarState()
+        self.tesla = tesla_ctl.TeslaState()  # temporary Tesla Fleet control
         self.today: DaySummary | None = None
         self.days: list[dict] = []
         self.samples: deque[tuple[datetime, float]] = deque()  # (time, base spare)
@@ -159,6 +161,9 @@ class Engine:
         if saved.get("car"):
             self.car = CarState(**{k: v for k, v in saved["car"].items()
                                    if k in CarState.__dataclass_fields__})
+        if saved.get("tesla"):
+            self.tesla = tesla_ctl.TeslaState(**{k: v for k, v in saved["tesla"].items()
+                                                 if k in tesla_ctl.TeslaState.__dataclass_fields__})
         if saved.get("today"):
             self.today = DaySummary(**saved["today"])
         self.days = saved.get("days", [])
@@ -176,6 +181,7 @@ class Engine:
         data = {
             "loads": [asdict(s) for s in self.loads.values()],
             "car": asdict(self.car),
+            "tesla": asdict(self.tesla),
             "today": asdict(self.today) if self.today else None,
             "days": self.days[-120:],
         }
@@ -320,6 +326,7 @@ class Engine:
 
         car_cfg = self.settings.data["car"]
         car_controlled = car_cfg.get("enabled") and car_cfg.get("control") != "none"
+        car_live = car_controlled and (not shadow or self._tesla_live(car_cfg))
         self._read_car(car_cfg)
         if car_controlled:
             managed_actual += self.car.charging_w
@@ -338,8 +345,13 @@ class Engine:
         # 3. Car
         car_power_virtual = 0.0
         if car_cfg.get("enabled"):
+            remaining_avg = decisions["remaining_avg"]
+            if shadow and car_live:
+                # The car is live but the other loads aren't: give it what's really spare
+                remaining_avg = self._real_spare_for_car(now, cfgs, base_avg, car_cfg)
             car_power_virtual = await self._decide_car(now, car_cfg, decisions["remaining"],
-                                                       car_controlled, shadow)
+                                                       car_controlled, shadow and not car_live,
+                                                       remaining_avg)
 
         # 4. Apply (live only)
         if not shadow and not self.stale:
@@ -663,17 +675,68 @@ class Engine:
         car.home = self.ha.state(cfg.get("location")) == "home"
         power_entity = cfg.get("charger_power") or cfg.get("charging_power")
         car.charging_w = max(self.ha.power_w(power_entity, 0.0) or 0.0, 0.0)
+        if cfg.get("control") == "tesla":
+            # The car reports every ~10 min (and in whole kW), so use what we last set
+            ts = self.tesla
+            reported = self.ha.last_updated(cfg.get("charging_state"))
+            tesla_ctl.reconcile(ts, self.now(), self.ha.state(cfg.get("charging_state")), reported,
+                                self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current")))
+            if not (car.plugged and car.home):
+                ts.on = False
+                if ts.hands_off.startswith("Charging was started"):
+                    ts.hands_off = ""
+            car.charging_w = (ts.amps or 0) * self._car_volts(cfg) if ts.on else 0.0
+
+    def _car_volts(self, cfg: dict) -> float:
+        v = self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_voltage")) if cfg.get("control") == "tesla" else None
+        if not v or v < 150:
+            v = float(cfg.get("voltage", 230))
+        return v * int(cfg.get("phases", 1))
+
+    def _tesla_live(self, cfg: dict) -> bool:
+        return cfg.get("control") == "tesla" and bool(tesla_ctl.cfg_get(cfg, "tesla_live"))
+
+    def _real_spare_for_car(self, now: datetime, cfgs: list[dict], base_avg: float | None,
+                            car_cfg: dict) -> float:
+        """Spare solar for a live car while the loads are still run by the old automations:
+        what's really spare, less what a higher-priority load still needs to start today."""
+        if base_avg is None:
+            return 0.0
+        spare = base_avg
+        car_priority = float(car_cfg.get("priority", 2))
+        for cfg in cfgs:
+            st = self.loads[cfg["id"]]
+            if st.actual_on:
+                spare -= self._load_power(cfg, st, True)
+            elif float(cfg.get("priority", 9)) < car_priority and self._wants_solar(now, cfg, st):
+                spare -= float(cfg.get("start_spare_w") or cfg.get("rated_power_w") or 0)
+        return spare
+
+    def _wants_solar(self, now: datetime, cfg: dict, st) -> bool:
+        """Would this load still start on solar today if there were room?"""
+        if cfg.get("mode") == "off":
+            return False
+        if st.runtime_actual_s >= float(cfg.get("daily_min_h") or 0) * 3600:
+            return False
+        if st.tank_full_until and st.dt("tank_full_until") and st.dt("tank_full_until") > now:
+            return False
+        hm = now.strftime("%H:%M")
+        return (cfg.get("allowed_start") or "00:00") <= hm < (cfg.get("start_until") or cfg.get("allowed_end") or "24:00")
 
     async def _decide_car(self, now: datetime, cfg: dict, remaining: float, controlled: bool,
-                          shadow: bool) -> float:
+                          shadow: bool, remaining_avg: float | None = None) -> float:
         """Decide the charge current: grid top-up slots first, otherwise spare solar.
 
         Watch-only (no charger yet) works the same way but only reports what it
         would do.
         """
         car = self.car
-        volts = float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
+        tesla = cfg.get("control") == "tesla"
+        volts = self._car_volts(cfg) if tesla else float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
         min_a, max_a = int(cfg.get("min_a", 6)), int(cfg.get("max_a", 32))
+        if tesla:
+            min_a = int(tesla_ctl.cfg_get(cfg, "tesla_min_a"))
+            max_a = int(tesla_ctl.cfg_get(cfg, "tesla_max_a"))
         mode = cfg.get("mode", "solar_min")
         self._expire_trip(now, cfg)
         plan = car_mod.plan_charge(now, car.soc, cfg, self.tariff)
@@ -703,7 +766,10 @@ class Engine:
                    f"{plan.need_kwh:.1f} kWh to go")
         else:
             ceiling = car_mod.solar_ceiling(cfg, car.limit)
-            available = remaining + (car.charging_w if controlled else 0.0)
+            # remaining already counts what a controlled car is drawing as spare
+            available = remaining
+            if tesla and remaining_avg is not None:
+                available = remaining_avg - float(tesla_ctl.cfg_get(cfg, "tesla_buffer_w"))
             amps = int(max(available, 0) // volts)
             if car.soc is not None and car.soc >= ceiling - 0.5:
                 why = f"Full enough on solar ({car.soc:.0f}% of the {ceiling:.0f}% solar ceiling)"
@@ -711,6 +777,10 @@ class Engine:
                 target, source = min(max_a, amps), "solar"
                 why = f"Spare solar {available / 1000:.1f} kW → {target} A"
                 car.below_min_since = None
+            elif tesla:
+                # the Tesla controller has its own (slower) start and stop timing
+                why = (f"Spare solar {max(available, 0) / 1000:.1f} kW is under {min_a} A "
+                       f"({min_a * volts / 1000:.1f} kW)")
             else:
                 if not car.below_min_since:
                     car.below_min_since = now.isoformat()
@@ -728,6 +798,16 @@ class Engine:
             car.source = source if target else ""
             car.reason = f"With the charger: {why[0].lower()}{why[1:]}" if target else why
             return 0.0
+
+        if tesla:
+            trip = (plan.target or {}).get("kind") == "trip"
+            if source == "grid" and mode != "fast" and not trip \
+                    and not tesla_ctl.cfg_get(cfg, "tesla_grid_topups"):
+                car.would_a = target
+                target, source = 0, ""
+                why = f"{why}. Left to the car's own charging schedule"
+            return await self._tesla_apply(now, cfg, target, source, why, here and mode != "off",
+                                           shadow, volts)
 
         # ---- controlled charging (OCPP or any charger with a current number + switch)
         changed_at = self._since(now, car.current_changed)
@@ -752,6 +832,53 @@ class Engine:
         car.reason = why
         car.status = "charging" if car.target_a else "waiting"
         return car.target_a * volts
+
+    async def _tesla_apply(self, now: datetime, cfg: dict, target: int, source: str, why: str,
+                           can_charge: bool, shadow: bool, volts: float) -> float:
+        """Temporary: drive the car's own charge current over the Tesla Fleet API."""
+        car, ts = self.car, self.tesla
+        if not (car.plugged and car.home):
+            ts.ok_since = ts.short_since = None
+            car.status, car.source, car.reason = "waiting", "", why
+            car.target_a = 0
+            return 0.0
+        if shadow:
+            car.status = "watch"
+            car.source = source if target else ""
+            car.reason = f"Tesla control is off while in shadow mode: {why[0].lower()}{why[1:]}"
+            return 0.0
+        before = ts.commands
+        decision = tesla_ctl.decide(ts, now, cfg, want_a=target, source=source, why=why,
+                                    can_charge=can_charge, volts=volts)
+        for n, cmd in enumerate(decision.commands, start=before + 1):
+            try:
+                if cmd.kind == "amps":
+                    await self.ha.call_service("number", "set_value", tesla_ctl.cfg_get(cfg, "tesla_current"),
+                                               {"value": cmd.value})
+                    ts.last = f"Set {cmd.value} A"
+                elif cmd.kind == "start":
+                    await self.ha.call_service("switch", "turn_on", tesla_ctl.cfg_get(cfg, "tesla_switch"))
+                    ts.last = f"Started at {cmd.value} A"
+                else:
+                    await self.ha.call_service("switch", "turn_off", tesla_ctl.cfg_get(cfg, "tesla_switch"))
+                    ts.last = "Stopped"
+                self.record(now, "car", "tesla", f"{ts.last}: {cmd.why} (Tesla command {n} "
+                            f"of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)", car.charging_w)
+            except Exception as err:  # noqa: BLE001
+                self.record(now, "car", "error", f"Tesla command failed ({cmd.kind}): {err}", None)
+                if cmd.kind == "start":
+                    ts.on = False
+                elif cmd.kind == "stop":
+                    ts.on = True
+                break
+        car.target_a = ts.amps if ts.on else 0
+        car.virtual_charging = ts.on
+        car.source = source if ts.on else ""
+        car.status = {"charging": "charging" if ts.on else "waiting", "hands_off": "manual",
+                      "budget": "charging" if ts.on else "waiting"}.get(decision.status,
+                                                                         "charging" if ts.on else "waiting")
+        car.reason = decision.reason or why
+        return (ts.amps or 0) * volts if ts.on else 0.0
 
     def _car_plan_text(self, now: datetime, plan, cfg: dict) -> str:
         t = plan.target
@@ -866,5 +993,6 @@ class Engine:
                 "rated_power_w": cfg.get("rated_power_w"),
                 "heating": st.heating, "tank_full_until": st.tank_full_until,
             })
-        return {"loads": loads, "car": asdict(self.car), "snapshot": self.snapshot,
+        return {"loads": loads, "car": asdict(self.car), "tesla": {**asdict(self.tesla), "cost_usd": self.tesla.cost_usd()},
+                "snapshot": self.snapshot,
                 "today": asdict(self.today) if self.today else None}

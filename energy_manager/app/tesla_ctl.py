@@ -1,0 +1,243 @@
+"""Temporary car control through the Tesla Fleet integration.
+
+Until the Sigenergy charger arrives, the portable charger can't be controlled, but
+the car can: Energy Manager sets the car's charge current and starts and stops
+charging through Home Assistant's Tesla Fleet entities. Delete this module (and
+the "tesla" control option) once the charger is on OCPP.
+
+Every change is a paid Fleet API command, and starting a sleeping car is a paid
+wake-up (about $0.001 and $0.02 each, against a $10 monthly allowance), so this
+moves slowly on purpose:
+
+- the current only changes by `deadband_a` amps or more, and no sooner than
+  `up_s` after the last change going up or `down_s` going down
+- charging starts once spare solar has covered the minimum current for `start_s`,
+  and stops once it has been short for `stop_s`; it stays on (or off) for at least
+  `min_on_s` (or `min_off_s`)
+- at most `max_commands` commands and `max_starts` starts a day. The last command
+  is kept back so charging can always be stopped.
+
+The car only reports to Home Assistant about every 10 minutes, so the controller
+trusts its own last command for the current, and only believes the car about
+charging or not once its report is newer than that command.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+DEFAULTS = {
+    "tesla_current": "number.front_yard_tessy_charge_current",
+    "tesla_switch": "switch.front_yard_tessy_charge",
+    "tesla_voltage": "sensor.front_yard_tessy_charger_voltage",
+    "tesla_live": True,  # control the car even while the rest of Energy Manager is in shadow mode
+    "tesla_min_a": 5,
+    "tesla_max_a": 15,  # the portable charger's limit
+    "tesla_deadband_a": 2,
+    "tesla_up_s": 300,
+    "tesla_down_s": 120,
+    "tesla_start_s": 300,
+    "tesla_stop_s": 600,
+    "tesla_min_on_s": 1200,
+    "tesla_min_off_s": 1200,
+    "tesla_max_commands": 40,
+    "tesla_max_starts": 4,
+    "tesla_buffer_w": 150,  # spare solar left unused, so small dips don't import
+    # Overnight top-ups stay with the car's own charging schedule unless this is on.
+    # Fast mode and trip charges still start it.
+    "tesla_grid_topups": False,
+}
+
+MISMATCH_S = 1200     # how long the car may take to show what we asked
+COMMAND_COST = 0.001  # US$ per Fleet API command
+WAKE_COST = 0.02      # US$ per wake-up
+
+
+def cfg_get(cfg: dict, key: str) -> Any:
+    value = cfg.get(key)
+    return DEFAULTS[key] if value is None else value
+
+
+@dataclass
+class TeslaState:
+    day: str = ""
+    commands: int = 0
+    starts: int = 0
+    on: bool = False                 # charging, as far as we know
+    amps: int | None = None          # last current we set (or read)
+    amps_changed: str | None = None
+    on_changed: str | None = None
+    ok_since: str | None = None      # spare solar has covered the minimum since
+    short_since: str | None = None   # spare solar has been short since
+    hands_off: str = ""              # why we're leaving the car alone, if we are
+    last: str = ""                   # last command sent, for the tile
+
+    def cost_usd(self) -> float:
+        return round(self.commands * COMMAND_COST + self.starts * WAKE_COST, 3)
+
+
+@dataclass
+class Command:
+    kind: str          # "amps" | "start" | "stop"
+    value: int | None = None
+    why: str = ""
+
+
+@dataclass
+class Decision:
+    commands: list[Command] = field(default_factory=list)
+    status: str = "waiting"  # charging | waiting | hands_off | budget
+    reason: str = ""
+
+
+def _since(now: datetime, iso: str | None) -> float | None:
+    if not iso:
+        return None
+    try:
+        return (now - datetime.fromisoformat(iso)).total_seconds()
+    except ValueError:
+        return None
+
+
+def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported: datetime | None,
+              number_amps: float | None) -> None:
+    """Believe the car's own report once it's newer than our last command."""
+    if number_amps is not None and (st.amps is None or (not st.on and st.amps != int(number_amps))):
+        # while it's not charging, follow the car's setting (the app or plugging in can change it)
+        st.amps = int(number_amps)
+    charging = car_state in ("charging", "starting")
+    # Home Assistant only hears about a change, so a car that never did what we asked
+    # looks the same as one that hasn't reported yet. Give it two polls (20 min).
+    if car_state not in (None, "unavailable", "unknown") and charging != st.on \
+            and (_since(now, st.on_changed) or 0) > MISMATCH_S:
+        if st.on:
+            st.on = False
+            st.on_changed = now.isoformat()
+            if car_state != "complete":
+                st.hands_off = ("The car didn't start charging (it may be set to a schedule "
+                                "or already full): not trying again for an hour")
+        else:
+            st.on = True
+            st.hands_off = "Charging was started from the car or the Tesla app, so it's left alone"
+        return
+    if car_reported is None:
+        return
+    last_cmd = max((datetime.fromisoformat(x) for x in (st.on_changed, st.amps_changed) if x),
+                   default=None)
+    if last_cmd and car_reported <= last_cmd:
+        return
+    if charging and not st.on:
+        st.hands_off = "Charging was started from the car or the Tesla app, so it's left alone"
+        st.on = True
+    elif not charging and st.on:
+        st.on = False
+        st.on_changed = now.isoformat()
+        if car_state == "complete":
+            st.hands_off = ""
+        elif car_state in ("stopped",) and not st.hands_off:
+            st.hands_off = "Charging was stopped from the car or the Tesla app: not restarting for an hour"
+    if not charging and st.hands_off.startswith("Charging was started"):
+        st.hands_off = ""
+
+
+def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str, why: str,
+           can_charge: bool, volts: float) -> Decision:
+    """What to send the car now. want_a is the current the engine would like (0 = stop)."""
+    day = now.date().isoformat()
+    if st.day != day:
+        st.day, st.commands, st.starts = day, 0, 0
+    min_a, max_a = int(cfg_get(cfg, "tesla_min_a")), int(cfg_get(cfg, "tesla_max_a"))
+    budget = int(cfg_get(cfg, "tesla_max_commands"))
+    left = budget - st.commands
+    out = Decision()
+
+    if st.hands_off.startswith("Charging was started"):
+        out.status, out.reason = "hands_off", st.hands_off
+        return out
+    if st.hands_off and not st.hands_off.startswith("Charging was started"):
+        if (_since(now, st.on_changed) or 0) < 3600:
+            out.status, out.reason = "hands_off", st.hands_off
+            return out
+        st.hands_off = ""
+
+    target = min(want_a, max_a) if can_charge else 0
+    grid = source == "grid"
+
+    # ---- not charging: start?
+    if not st.on:
+        st.short_since = None
+        if target < min_a:
+            st.ok_since = None
+            out.reason = why
+            return out
+        if not st.ok_since:
+            st.ok_since = now.isoformat()
+        waited = _since(now, st.ok_since) or 0
+        off_for = _since(now, st.on_changed)
+        if not grid and waited < float(cfg_get(cfg, "tesla_start_s")):
+            out.reason = f"{why}: starting in {int(float(cfg_get(cfg, 'tesla_start_s')) - waited) // 60 + 1} min if it lasts"
+            return out
+        if not grid and off_for is not None and off_for < float(cfg_get(cfg, "tesla_min_off_s")):
+            out.reason = f"{why}: waiting {int((float(cfg_get(cfg, 'tesla_min_off_s')) - off_for) // 60) + 1} min since the last stop"
+            return out
+        if st.starts >= int(cfg_get(cfg, "tesla_max_starts")):
+            out.status, out.reason = "budget", f"{why}, but it has already started {st.starts} times today (the limit)"
+            return out
+        needed = (1 if st.amps == target else 2)
+        if left - needed < 1:
+            out.status, out.reason = "budget", f"{why}, but today's {budget} Tesla commands are used up"
+            return out
+        if st.amps != target:
+            out.commands.append(Command("amps", target, why))
+            st.amps, st.amps_changed = target, now.isoformat()
+        out.commands.append(Command("start", target, why))
+        st.on, st.on_changed, st.starts = True, now.isoformat(), st.starts + 1
+        st.ok_since = None
+        st.commands += len(out.commands)
+        out.status, out.reason = "charging", why
+        return out
+
+    # ---- charging: stop?
+    st.ok_since = None
+    on_for = _since(now, st.on_changed) or 0
+    if target < min_a:
+        if not st.short_since:
+            st.short_since = now.isoformat()
+        short_for = _since(now, st.short_since) or 0
+        stop_s = 0 if not can_charge else float(cfg_get(cfg, "tesla_stop_s"))
+        if (short_for >= stop_s and on_for >= float(cfg_get(cfg, "tesla_min_on_s"))) or not can_charge \
+                or left <= 1:
+            out.commands.append(Command("stop", 0, why))
+            st.on, st.on_changed = False, now.isoformat()
+            st.short_since = None
+            st.commands += 1
+            out.reason = why
+            return out
+        target = min_a  # hold at the minimum while deciding
+        out.reason = f"{why}: stopping in {int(max(stop_s - short_for, float(cfg_get(cfg, 'tesla_min_on_s')) - on_for)) // 60 + 1} min if it lasts"
+    else:
+        st.short_since = None
+        out.reason = why
+
+    # ---- charging: change the current?
+    out.status = "charging"
+    if st.amps is None or target == st.amps:
+        return out
+    step = abs(target - st.amps)
+    going_up = target > st.amps
+    wait_s = float(cfg_get(cfg, "tesla_up_s" if going_up else "tesla_down_s"))
+    changed = _since(now, st.amps_changed)
+    if step < int(cfg_get(cfg, "tesla_deadband_a")) and not (target == min_a or grid):
+        return out
+    if changed is not None and changed < wait_s and not grid:
+        return out
+    if left <= 1:
+        out.status = "budget"
+        out.reason = f"{out.reason} (holding {st.amps} A: today's Tesla commands are nearly used up)"
+        return out
+    out.commands.append(Command("amps", target, why))
+    st.amps, st.amps_changed = target, now.isoformat()
+    st.commands += 1
+    return out

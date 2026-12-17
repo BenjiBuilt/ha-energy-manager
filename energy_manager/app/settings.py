@@ -14,6 +14,7 @@ from typing import Any
 
 from .car import default_schedule
 from .tariff import default_plans, draft_plans
+from .tesla_ctl import DEFAULTS as TESLA_DEFAULTS
 
 DEFAULTS: dict[str, Any] = {
     "version": 1,
@@ -134,7 +135,7 @@ DEFAULTS: dict[str, Any] = {
         "location": "device_tracker.front_yard_tessy_location",
         "charge_limit": "number.front_yard_tessy_charge_limit",
         "capacity_kwh": 62.5,
-        "control": "none",  # none (watch only) | ocpp
+        "control": "none",  # none (watch only) | ocpp | tesla (temporary, through the Tesla Fleet integration)
         "charger_current": None,  # number entity for amps, from the OCPP integration
         "charger_switch": None,  # switch entity to start/stop charging
         "charger_power": None,  # charger's own power sensor, preferred over the car's
@@ -152,6 +153,8 @@ DEFAULTS: dict[str, Any] = {
         "phases": 1,
         "pause_after_s": 120,
         "current_step_s": 60,
+        # Temporary Tesla Fleet control (portable charger), see tesla_ctl.py. Remove with the Sigenergy.
+        **{k: v for k, v in TESLA_DEFAULTS.items()},
     },
     "battery": {
         "enabled": False,

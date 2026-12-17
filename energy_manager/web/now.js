@@ -226,7 +226,7 @@ function loadTile(l, shadow) {
   </div>`;
 }
 
-function carTile(car) {
+function carTile(car, ts) {
   const cfg = EM.state.settings?.car || {};
   const soc = car.soc === null || car.soc === undefined ? null : Math.round(car.soc);
   const limit = car.limit || 100;
@@ -240,7 +240,9 @@ function carTile(car) {
       <text x="48" y="64" text-anchor="middle" class="ring-sub">${car.range_km ? `${Math.round(car.range_km)} km` : ""}</text></svg>` : "";
   const watch = car.status === "watch";
   const chip = watch ? (car.would_a ? `<span class="chip ${car.source === "solar" ? "good" : "accent"}">Would charge</span>` : `<span class="chip">Watching</span>`)
+    : car.status === "manual" ? `<span class="chip">Manual</span>`
     : `<span class="chip ${car.status === "charging" ? "good" : ""}">${car.status === "charging" ? (car.source === "grid" ? "Grid top-up" : "Solar") : "Waiting"}</span>`;
+  const tesla = cfg.control === "tesla" && ts ? `<div class="tile-meta muted">Via the Tesla app connection · ${ts.commands || 0} of ${cfg.tesla_max_commands || 40} commands today (about US$${(ts.cost_usd || 0).toFixed(2)})${ts.last ? ` · last: ${esc(ts.last)}` : ""}</div>` : "";
   const need = target ? (cp.need_kwh > 0
     ? `<div class="tile-meta"><b>${target.soc}% by ${esc(target.label)}</b> for ${esc(target.why)}: ${cp.start ? `top-up ${esc(EM.time(cp.start))} – ${esc(EM.time(cp.end))} ≈ ${fmtC(cp.cost_c)}` : `${cp.need_kwh.toFixed(1)} kWh to go`}</div>`
     : `<div class="tile-meta">✓ Has the ${target.soc}% needed for ${esc(target.label)}</div>`) : "";
@@ -254,7 +256,7 @@ function carTile(car) {
     </div>
     <div class="tile-body">${svg}
       <div class="tile-text"><div class="tile-reason">${esc(car.reason)}</div>${need}
-      ${cp.limit_warning ? `<div class="tile-meta warn-text">${esc(cp.limit_warning)}</div>` : ""}</div>
+      ${cp.limit_warning ? `<div class="tile-meta warn-text">${esc(cp.limit_warning)}</div>` : ""}${tesla}</div>
     </div>
     ${trip}
     <div class="tile-actions">${modeSeg("car", cfg.mode, false, CAR_MODES)}<button class="btn trip-btn" data-trip-open>Trip charge…</button></div>
@@ -392,7 +394,7 @@ EM.pages.now = {
     $("#now-using").innerHTML = usingNow(live);
     $("#now-gauge").innerHTML = gauge(live);
     EM.state.lastCar = live.engine.car;
-    $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l, shadow)).join("") + carTile(live.engine.car);
+    $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l, shadow)).join("") + carTile(live.engine.car, live.engine.tesla);
 
     // slower data
     const today = EM.today();

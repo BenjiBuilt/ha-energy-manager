@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- **Temporary Tesla control** (Settings → Car → Charger control: tesla). Until the Sigenergy charger is installed, Energy Manager follows spare solar by setting the car's own charge current through the Tesla Fleet integration (5–15 A on the portable charger).
+  - Kept slow so it costs little:
+    - changes of 2 A or more only, up at most every 5 min and down every 2 min
+    - starts after 5 min of steady spare solar and stops after 10 min short, staying on or off for at least 20 min
+    - at most 40 commands and 4 starts a day, with the last command kept back for a stop
+  - Runs live even while the rest of the app is in shadow mode. It leaves room for the hot water until it has had its daily minimum.
+  - Overnight top-ups stay with the car's own schedule. Fast mode and trip charges still start it.
+  - It leaves alone charging started or stopped in the car or the Tesla app.
+  - The car tile shows today's command count and cost.
+- Fixed: a controlled car's own draw was counted twice as spare solar.
+
 ## 0.7.2
 
 - Now: the spare-solar gauge's coloured arc no longer swings off the track when spare solar is above half the scale.

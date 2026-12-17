@@ -1,0 +1,236 @@
+"""Temporary Tesla Fleet control: slow, stepped, capped."""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta
+
+import pytest
+
+from app import tesla_ctl as tc
+from conftest import TZ, House
+
+CFG = dict(tc.DEFAULTS)
+
+
+def at(s):
+    return datetime.fromisoformat(s).replace(tzinfo=TZ)
+
+
+def run(st, start, wants, step_s=10, cfg=CFG, source="solar"):
+    """Feed a list of (seconds, want_a) and collect the commands sent."""
+    sent = []
+    t = start
+    for secs, want in wants:
+        for _ in range(int(secs // step_s)):
+            t += timedelta(seconds=step_s)
+            d = tc.decide(st, t, cfg, want_a=want, source=source, why="test", can_charge=True, volts=240)
+            sent += [(t, c.kind, c.value) for c in d.commands]
+    return sent, t
+
+
+def test_start_waits_for_steady_solar_then_sets_current_and_starts():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T09:00"), [(200, 8), (200, 8)])
+    kinds = [(k, v) for _, k, v in sent]
+    assert kinds == [("amps", 8), ("start", 8)]
+    assert (sent[0][0] - at("2026-12-17T09:00")).total_seconds() >= 300
+    assert st.on and st.starts == 1 and st.commands == 2
+
+
+def test_brief_spare_solar_never_starts():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T09:00"), [(120, 10), (60, 0), (120, 10), (60, 0)])
+    assert sent == []
+
+
+def test_current_moves_slowly_and_in_steps():
+    st = tc.TeslaState(amps=8, on=True, on_changed=at("2026-12-17T08:00").isoformat(),
+                       amps_changed=at("2026-12-17T08:00").isoformat())
+    # wobbling between 8 and 9 A: inside the deadband, nothing sent
+    sent, t = run(st, at("2026-12-17T09:00"), [(600, 9), (600, 8), (600, 9)])
+    assert sent == []
+    # a real rise: one change, then nothing for 5 minutes
+    sent, t = run(st, t, [(30, 12), (240, 14)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 12)]
+    sent, t = run(st, t, [(120, 14)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 14)]
+    # going down is allowed sooner (2 min)
+    sent, t = run(st, t, [(150, 9)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 9)]
+
+
+def test_stops_only_after_a_sustained_shortfall_and_minimum_on_time():
+    st = tc.TeslaState(amps=8, on=True, on_changed=at("2026-12-17T09:00").isoformat(),
+                       amps_changed=at("2026-12-17T09:00").isoformat())
+    sent, t = run(st, at("2026-12-17T09:05"), [(300, 0)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 5)]  # drops to the minimum first
+    sent, t = run(st, t, [(900, 0)])
+    stops = [s for s in sent if s[1] == "stop"]
+    assert len(stops) == 1
+    assert (stops[0][0] - at("2026-12-17T09:00")).total_seconds() >= 1200  # 20 min on
+    assert not st.on
+
+
+def test_daily_command_budget_keeps_a_stop_in_reserve():
+    cfg = {**CFG, "tesla_max_commands": 6, "tesla_up_s": 0, "tesla_down_s": 0}
+    st = tc.TeslaState(amps=6, on=True, on_changed=at("2026-12-17T08:00").isoformat())
+    wants = [(10, 6 + 2 * (i % 2) + 2) for i in range(40)]
+    sent, t = run(st, at("2026-12-17T09:00"), wants, cfg=cfg)
+    assert st.commands <= 6
+    assert sum(1 for s in sent if s[1] == "amps") == 5
+    # the last command is still there to stop
+    sent, t = run(st, t, [(30, 0)], cfg={**cfg, "tesla_stop_s": 0, "tesla_min_on_s": 0})
+    assert [k for _, k, _ in sent] == ["stop"] and st.commands == 6
+    # new day, fresh budget
+    sent, _ = run(st, at("2026-12-18T09:00"), [(400, 10)], cfg=cfg)
+    assert st.commands == len(sent) > 0
+
+
+def test_starts_a_day_are_capped():
+    cfg = {**CFG, "tesla_max_starts": 2, "tesla_min_on_s": 0, "tesla_min_off_s": 0, "tesla_stop_s": 0,
+           "tesla_start_s": 0}
+    st = tc.TeslaState(amps=8)
+    sent, _ = run(st, at("2026-12-17T09:00"), [(20, 8), (20, 0)] * 5, cfg=cfg)
+    assert sum(1 for s in sent if s[1] == "start") == 2
+
+
+def test_grid_top_up_starts_straight_away_at_full_current():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T00:10"), [(10, 15)], source="grid")
+    assert [(k, v) for _, k, v in sent] == [("start", 15)]
+
+
+def test_charging_started_in_the_app_is_left_alone():
+    st = tc.TeslaState(amps=15)
+    now = at("2026-12-17T10:00")
+    tc.reconcile(st, now, "charging", now - timedelta(seconds=5), 15)
+    d = tc.decide(st, now, CFG, want_a=0, source="", why="no solar", can_charge=True, volts=240)
+    assert d.commands == [] and d.status == "hands_off"
+    tc.reconcile(st, now + timedelta(minutes=30), "stopped", now + timedelta(minutes=29), 15)
+    assert st.hands_off == "" and not st.on
+
+
+def test_stopped_in_the_app_is_not_restarted_for_an_hour():
+    st = tc.TeslaState(amps=10, on=True, on_changed=at("2026-12-17T09:00").isoformat())
+    now = at("2026-12-17T10:00")
+    tc.reconcile(st, now, "stopped", now - timedelta(seconds=5), 10)
+    sent, t = run(st, now, [(1800, 12)])
+    assert sent == []
+    sent, t = run(st, t, [(2400, 12)])
+    assert [k for _, k, _ in sent][-1] == "start"
+
+
+def test_old_car_reports_dont_undo_a_fresh_command():
+    st = tc.TeslaState(amps=10, on=True, on_changed=at("2026-12-17T10:00").isoformat())
+    tc.reconcile(st, at("2026-12-17T10:02"), "stopped", at("2026-12-17T09:55"), 10)
+    assert st.on
+
+
+# ------------------------------------------------------------ in the engine
+class TeslaHouse(House):
+    CUR = "number.front_yard_tessy_charge_current"
+    SW = "switch.front_yard_tessy_charge"
+
+    def __init__(self, tmp_path, start, shadow=True):
+        super().__init__(tmp_path, shadow=shadow, start=start)
+        c = self.settings.data["car"]
+        c.update(enabled=True, control="tesla", mode="solar_min",
+                 battery="sensor.car_soc", plugged="binary_sensor.car_plugged",
+                 location="device_tracker.car", charging_state="sensor.car_charging",
+                 charging_power="sensor.car_power", charge_limit="number.car_limit")
+        self.ha.put("sensor.car_soc", 60)
+        self.ha.put("binary_sensor.car_plugged", "on")
+        self.ha.put("device_tracker.car", "home")
+        self.ha.put("sensor.car_charging", "stopped")
+        self.ha.put("sensor.car_power", 0, unit_of_measurement="kW")
+        self.ha.put("number.car_limit", 90)
+        self.ha.put(self.CUR, 15)
+        self.ha.put(self.SW, "off")
+        # the car last reported an hour ago (it reports every ~10 min at best)
+        self.ha.states["sensor.car_charging"]["last_reported"] = (self.time - timedelta(hours=1)).isoformat()
+        self.update()
+
+    def update(self):
+        super().update()
+        if not hasattr(self, "CUR") or self.CUR not in self.ha.states:
+            return
+        car = self.ha.number(self.CUR) * 240 if self.ha.state(self.SW) == "on" else 0
+        grid = self.ha.number("sensor.smart_meter_63a_1_real_power") + car
+        self.ha.put("sensor.smart_meter_63a_1_real_power", round(grid), unit_of_measurement="W")
+
+    async def run(self, seconds, step=10):
+        for _ in range(int(seconds // step)):
+            self.time += timedelta(seconds=step)
+            self.update()
+            await self.engine.tick()
+            # number entities update straight away after a command, like the Tesla Fleet ones
+            for call in list(self.ha.calls):
+                if call[0] == "number":
+                    self.ha.put(call[2], call[3]["value"])
+            self.update()
+
+
+def tesla_calls(h):
+    return [c for c in h.ha.calls if c[2] in (TeslaHouse.CUR, TeslaHouse.SW)]
+
+
+@pytest.mark.asyncio
+async def test_live_car_in_shadow_mode_leaves_room_for_the_hot_water(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T09:00:00")
+    h.solar_w = 6500  # 6 kW spare, hot water not run yet today
+    await h.run(900)
+    calls = tesla_calls(h)
+    assert ("switch", "turn_on", TeslaHouse.SW, None) in calls
+    amps = h.ha.number(TeslaHouse.CUR)
+    # 6 kW spare less the 4.2 kW the hot water needs to start, less a small buffer
+    assert 5 <= amps <= 7
+    assert h.engine.car.status == "charging"
+
+
+@pytest.mark.asyncio
+async def test_nothing_sent_when_tesla_control_isnt_live(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T09:00:00")
+    h.settings.data["car"]["tesla_live"] = False
+    h.solar_w = 9000
+    await h.run(900)
+    assert tesla_calls(h) == []
+    assert "shadow" in h.engine.car.reason
+
+
+@pytest.mark.asyncio
+async def test_a_cloudy_morning_uses_few_commands(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T08:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    for minute in range(240):  # four hours of passing cloud
+        h.solar_w = 3500 + 2500 * math.sin(minute / 7) + (1500 if minute % 23 < 4 else 0)
+        await h.run(60)
+    calls = tesla_calls(h)
+    assert len(calls) <= 40
+    assert h.engine.tesla.commands == len(calls)
+    assert sum(1 for c in calls if c[1] == "turn_on") <= 4
+
+
+@pytest.mark.asyncio
+async def test_overnight_top_up_is_left_to_the_cars_schedule(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-17T00:10:00")
+    h.ha.put("sensor.car_soc", 30)
+    await h.run(600)
+    assert tesla_calls(h) == []
+    assert "car's own charging schedule" in h.engine.car.reason
+    h.settings.data["car"]["tesla_grid_topups"] = True
+    await h.run(30)
+    assert ("switch", "turn_on", TeslaHouse.SW, None) in tesla_calls(h)
+
+
+def test_a_start_the_car_never_acts_on_is_noticed():
+    st = tc.TeslaState(amps=10, on=True, on_changed=at("2026-12-17T10:00").isoformat())
+    old_report = at("2026-12-17T08:00")
+    tc.reconcile(st, at("2026-12-17T10:10"), "stopped", old_report, 10)
+    assert st.on  # still waiting for the car to report
+    tc.reconcile(st, at("2026-12-17T10:25"), "stopped", old_report, 10)
+    assert not st.on and "didn't start" in st.hands_off
+    d = tc.decide(st, at("2026-12-17T10:30"), CFG, want_a=10, source="solar", why="sun",
+                  can_charge=True, volts=240)
+    assert d.commands == [] and d.status == "hands_off"

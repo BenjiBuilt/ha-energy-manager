@@ -212,6 +212,16 @@ class HAClient:
         st = self.states.get(entity_id)
         return st.get("state") if st else None
 
+    def last_updated(self, entity_id: str | None) -> datetime | None:
+        """When the entity last reported, even if its value didn't change."""
+        st = self.states.get(entity_id) if entity_id else None
+        if not st:
+            return None
+        try:
+            return parse_ts(st.get("last_reported") or st.get("last_updated"))
+        except ValueError:
+            return None
+
     def attr(self, entity_id: str | None, key: str) -> Any:
         if not entity_id:
             return None

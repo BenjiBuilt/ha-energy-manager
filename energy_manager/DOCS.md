@@ -57,6 +57,25 @@ Until the Sigenergy charger is connected (control `none`), nothing is switched: 
 
 Prices come from the plans in Settings → Energy plan. Each plan applies from its start date, so changing retailer doesn't rewrite history. Bands are checked top to bottom; the first that matches the time and day sets the price. Wholesale plans (e.g. Amber) read a live price sensor.
 
+## Temporary Tesla control (until the Sigenergy charger)
+
+The portable charger can't be controlled, but the car can. With **Charger control: tesla**, Energy Manager sets the car's charge current and starts and stops charging through Home Assistant's Tesla Fleet entities (`number.…_charge_current`, `switch.…_charge`).
+
+Every change is a Tesla Fleet API command, which uses up the $10 monthly allowance. Starting a sleeping car also costs a wake-up. So the control is deliberately slow:
+
+- **Changes:** whole steps of 2 A or more. Up at most every 5 minutes, down every 2 minutes.
+- **Start:** after 5 minutes of enough spare solar for the minimum current (5 A).
+- **Stop:** after 10 minutes short. Charging stays on, or off, for at least 20 minutes.
+- **Daily limits:** at most 40 commands and 4 starts. The last command is kept back so charging can always be stopped.
+- **Live:** it runs even while the rest of the app is in shadow mode.
+- **Hot water first:** while the old automations run the loads, it keeps back the hot water's start threshold until the hot water has had its daily minimum.
+- **Overnight top-ups** stay with the car's own charging schedule unless "tesla_grid_topups" is turned on. Fast mode and trip charges still start the car.
+- **Hands off:** charging started from the car or the Tesla app is left alone. Charging stopped there isn't restarted for an hour.
+
+The car only reports about every 10 minutes, so the app trusts the current it last set.
+
+Remove it once the Sigenergy charger is on OCPP: set Charger control to ocpp. The `tesla_ctl.py` module and the "tesla" option can then be deleted.
+
 ## Battery and plan what-if
 
 - **Data**: a year of hourly meter statistics. Days with meter jumps or gaps are skipped, and totals are scaled to a full year.
