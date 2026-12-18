@@ -83,6 +83,8 @@ class TeslaState:
     wakes: int = 0                   # wake-ups sent today
     woke_at: str | None = None
     retry_at: str | None = None      # don't try commands again before this (car waking up)
+    night_amps_day: str = ""         # date the overnight top-up was put back on full current
+    night_amps_retry: str | None = None
 
     def cost_usd(self) -> float:
         return round(self.commands * COMMAND_COST + self.wakes * WAKE_COST, 3)

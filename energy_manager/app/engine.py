@@ -827,7 +827,9 @@ class Engine:
             explicit = mode == "fast" or trip
             if not explicit and not tesla_ctl.cfg_get(cfg, "tesla_grid_topups"):
                 if self._offpeak_now(now):
-                    # The off-peak top-up belongs to the car's own schedule: send nothing
+                    # The off-peak top-up belongs to the car's own schedule. The one thing we
+                    # do is put it back on full current, which solar following may have left low.
+                    await self._tesla_night_amps(now, cfg)
                     car.would_a = target
                     car.status, car.source = "manual", ""
                     car.reason = ("Off-peak: the car's own charging schedule does the top-up. "
@@ -973,6 +975,45 @@ class Engine:
             cfg["trip"] = None
             self.settings.save()
             self.record(now, "car", "trip_end", "Trip charge finished", self.car.soc)
+
+    async def _tesla_night_amps(self, now: datetime, cfg: dict) -> None:
+        """Temporary (Tesla control): once the car's own overnight schedule has started
+        charging, set it back to full current if solar following left it lower.
+
+        Waits until the car is charging, so it's awake and no wake-up is needed: one command
+        a night at most."""
+        car, ts = self.car, self.tesla
+        if not (car.home and car.plugged):
+            return
+        if self.ha.state(cfg.get("charging_state") or "") not in ("charging", "starting"):
+            return
+        ent = tesla_ctl.cfg_get(cfg, "tesla_current")
+        try:
+            current = float(self.ha.state(ent))
+        except (TypeError, ValueError):
+            return
+        max_a = int(tesla_ctl.cfg_get(cfg, "tesla_max_a"))
+        ts.new_day(now)
+        today = now.date().isoformat()
+        retry = tesla_ctl._since(now, ts.night_amps_retry)
+        if current >= max_a or ts.night_amps_day == today or (retry is not None and retry < 0):
+            return
+        if ts.commands >= int(tesla_ctl.cfg_get(cfg, "tesla_max_commands")):
+            return
+        ts.commands += 1
+        try:
+            await self.ha.call_service("number", "set_value", ent, {"value": max_a})
+        except Exception as err:  # noqa: BLE001
+            ts.night_amps_retry = (now + timedelta(minutes=10)).isoformat()
+            self.record(now, "car", "error", f"Couldn't set the overnight current to {max_a} A: {err}", None)
+            return
+        ts.night_amps_day, ts.night_amps_retry = today, None
+        ts.amps, ts.amps_changed = max_a, now.isoformat()
+        ts.last = f"Overnight {max_a} A"
+        self.record(now, "car", "tesla",
+                    f"Overnight top-up put back on full current: {current:.0f} A → {max_a} A "
+                    f"(Tesla command {ts.commands} of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)",
+                    self.car.charging_w)
 
     def tesla_take_over(self, user: str | None = None) -> str:
         """Hand a charge started elsewhere (or a paused one) back to Energy Manager."""

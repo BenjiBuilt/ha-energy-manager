@@ -32,7 +32,7 @@ async def build(app_state, days: int = 14) -> dict[str, Any]:
     cfg = app_state.settings.data["car"]
     site = app_state.settings.data["site"]
     tz = eng.tz
-    now = datetime.now(tz)
+    now = eng.now()
     start48 = now - timedelta(hours=48)
     start_days = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
 

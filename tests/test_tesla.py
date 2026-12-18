@@ -339,3 +339,44 @@ async def test_take_over_a_charge_started_in_the_app(tmp_path):
     await h.run(120)
     assert ("number", "set_value", TeslaHouse.CUR, {"value": 15}) in tesla_calls(h)
     assert h.engine.car.status == "charging"
+
+
+@pytest.mark.asyncio
+async def test_overnight_top_up_is_put_back_on_full_current_once(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-18T00:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.settings.data["car"]["mode"] = "off"  # even with Energy Manager's car mode off
+    h.ha.put(TeslaHouse.CUR, 8)  # solar following left it at 8 A yesterday
+
+    def car_reports(state):
+        h.ha.put("sensor.car_charging", state)
+        h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
+
+    # before the car's schedule starts: nothing (no wake-up)
+    await h.run(300)
+    assert tesla_calls(h) == []
+    # the schedule starts at 8 A
+    h.ha.put(TeslaHouse.SW, "on")
+    car_reports("charging")
+    await h.run(120)
+    assert tesla_calls(h) == [("number", "set_value", TeslaHouse.CUR, {"value": 15})]
+    assert h.ha.number(TeslaHouse.CUR) == 15
+    assert "Overnight" in h.engine.log[-1]["reason"] or any("Overnight" in e["reason"] for e in h.engine.log)
+    # someone turns it down again: still only one command a night
+    h.ha.put(TeslaHouse.CUR, 10)
+    await h.run(3600, step=60)
+    assert len(tesla_calls(h)) == 1
+    assert h.engine.tesla.commands == 1
+
+
+@pytest.mark.asyncio
+async def test_overnight_current_left_alone_when_already_full_or_not_plugged_in(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-18T00:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.ha.put(TeslaHouse.CUR, 8)
+    h.ha.put("binary_sensor.car_plugged", "off")
+    h.ha.put("sensor.car_charging", "disconnected")
+    await h.run(1800, step=60)
+    assert tesla_calls(h) == []

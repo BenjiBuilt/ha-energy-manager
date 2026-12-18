@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.8
+
+- **Temporary Tesla control: overnight full current.** When the car's own off-peak schedule starts charging and the current is below 15 A (left low by solar following), Energy Manager sets it back to 15 A. It uses one command and no wake-up, at most once a night, and does it whatever the car's mode is. This goes when the Tesla control is removed.
+- The car page now uses the engine's clock (tests no longer depend on today's date).
+
 ## 0.9.7
 
 - **Timeline car row:** Energy Manager's control is now counted from when it took over a charge (its first current change or take-over), not from midnight.
