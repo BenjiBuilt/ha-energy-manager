@@ -34,6 +34,7 @@ AVG_WINDOW_S = 120
 THERMOSTAT_STEP_W = 1500   # a relay-on that moves the grid less than this drew nothing
 THERMOSTAT_DROP_W = 3000   # a sudden drop this big while on = thermostat opened
 TANK_FULL_HOLD = timedelta(hours=2)
+DROPOUT_HOLD = timedelta(hours=3)  # how long a silent switch counts as its last known state
 
 
 def _hhmm(day: date, value: str, tz: ZoneInfo) -> datetime:
@@ -66,6 +67,13 @@ class LoadState:
     boost_until: str | None = None
     tank_full_until: str | None = None
     heating: bool | None = None      # inferred element draw (hot water)
+    preheat_day: str | None = None    # the day the off-peak pre-heat was worked out for
+    preheat_target_s: float = 0.0     # how long to pre-heat that morning (0 = not needed)
+    preheat_s: float = 0.0            # how long it has pre-heated
+    preheat_done: bool = False        # finished (time reached or tank hot): no grid run at peak today
+    preheat_tick: str | None = None
+    last_known_on: bool | None = None    # the switch's last real report
+    unavailable_since: str | None = None  # the switch has stopped reporting (Zigbee dropout)
     reason: str = "Starting up"
     status: str = "idle"             # running | waiting | protected | off | manual | unavailable
     expected_w: float = 0.0
@@ -323,7 +331,7 @@ class Engine:
         managed_actual = 0.0
         for cfg in cfgs:
             st = self.loads[cfg["id"]]
-            actual = self.ha.is_on(cfg.get("switch"))
+            actual = self._switch_state(now, cfg, st)
             if actual is not None and actual != st.actual_on:
                 if st.actual_on is not None:
                     self._on_actual_change(now, cfg, st, actual, prev_grid)
@@ -414,6 +422,74 @@ class Engine:
         return self.snapshot
 
     # --------------------------------------------------------------- deciding
+    def _preheat(self, now: datetime, cfg: dict, st: LoadState, shadow: bool) -> str:
+        """Off-peak pre-heat: on a morning whose forecast leaves the daily minimum short of solar,
+        heat at the off-peak price before it ends, instead of at the peak price at noon.
+
+        Returns the reason while it should run, "" otherwise."""
+        if not cfg.get("allow_offpeak_preheat") or not float(cfg.get("daily_min_h") or 0):
+            return ""
+        day = now.date()
+        start = _hhmm(day, cfg.get("preheat_start", "04:30"), self.tz)
+        end = _hhmm(day, cfg.get("preheat_end", "06:00"), self.tz)
+        today = day.isoformat()
+        if st.preheat_day != today:
+            if not (start <= now < end):
+                return ""
+            st.preheat_day, st.preheat_s, st.preheat_done, st.preheat_tick = today, 0.0, False, None
+            short_h = self._preheat_short_h(cfg)
+            max_h = float(cfg.get("preheat_max_h", 1.5))
+            st.preheat_target_s = round(min(short_h or 0.0, max_h) * 3600)
+            price = self.tariff.import_c(now)
+            if short_h is None:
+                self.record(now, cfg["id"], "preheat", "No pre-heat: no forecast plan yet", None)
+            elif st.preheat_target_s >= 600 and self._offpeak_now(now):
+                self.record(now, cfg["id"], "preheat",
+                            f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c: today's "
+                            f"forecast leaves {short_h:.1f} h of the {float(cfg['daily_min_h']):g} h "
+                            "short of solar", True)
+            else:
+                st.preheat_target_s = 0.0
+                self.record(now, cfg["id"], "preheat",
+                            f"No pre-heat needed: today's forecast covers the {float(cfg['daily_min_h']):g} h "
+                            "on solar", None)
+        if not st.preheat_target_s or st.preheat_done:
+            return ""
+        on = st.virtual_on if shadow else st.actual_on
+        if st.preheat_tick and on:
+            st.preheat_s += min((now - datetime.fromisoformat(st.preheat_tick)).total_seconds(), 60.0)
+        st.preheat_tick = now.isoformat()
+        tank_hot = st.tank_full_until and st.dt("tank_full_until") and st.dt("tank_full_until") > now \
+            and st.preheat_s > 0
+        if st.preheat_s >= st.preheat_target_s or tank_hot or now >= end:
+            st.preheat_done = st.preheat_s >= 600 or bool(tank_hot)
+            if not st.preheat_done:
+                st.preheat_target_s = 0.0  # it didn't get going: today runs as normal
+            self.record(now, cfg["id"], "preheat",
+                        (f"Pre-heat done: {_hours(st.preheat_s)} at off-peak"
+                         + (" (tank hot)" if tank_hot else "")
+                         + ". Spare solar tops it up today; nothing is bought at peak for it")
+                        if st.preheat_done else "Pre-heat window ended", None)
+            return ""
+        if not (start <= now < end):
+            return ""
+        return (f"Off-peak pre-heat at {self.tariff.import_c(now):g}c: today's solar looks short, "
+                f"{_hours(st.preheat_s)} of {_hours(st.preheat_target_s)}")
+
+    def _preheat_short_h(self, cfg: dict) -> float | None:
+        """Hours of the daily minimum today's forecast leaves short of solar (from the plan)."""
+        planner = getattr(self, "planner", None)
+        plan = getattr(planner, "plan", None) if planner else None
+        if not plan:
+            return None
+        today = self.now().date().isoformat()
+        for entry in plan.get("loads", []):
+            if entry.get("load") == cfg["id"] and entry.get("day") == today:
+                if entry.get("status") == "done":
+                    return 0.0
+                return float(entry.get("need_h", 0)) - float(entry.get("done_h", 0)) - float(entry.get("solar_h", 0))
+        return None
+
     def _window(self, now: datetime, cfg: dict) -> tuple[bool, bool, str]:
         """(may_run, may_start, reason if not)."""
         day = now.date()
@@ -441,6 +517,10 @@ class Engine:
         remaining_s = need_h * 3600 - runtime_s
         if remaining_s <= 0:
             st.guarantee_latched = False
+            return False, "", None
+        if cfg.get("allow_offpeak_preheat") and st.preheat_done and st.preheat_day == now.date().isoformat():
+            # It was heated at off-peak this morning because the day looked short of solar:
+            # spare solar still tops it up, but nothing is bought at the peak price today.
             return False, "", None
         deadline = _hhmm(now.date(), cfg.get("deadline", "17:00"), self.tz)
         latest_start = deadline - timedelta(seconds=remaining_s)
@@ -499,15 +579,20 @@ class Engine:
                 forced[cfg["id"]] = True
                 self._set(now, cfg, st, True, f"Boost until {_fmt(boost_until)}", "manual")
             else:
-                may_run, _, why = self._window(now, cfg)
-                if not may_run:
-                    forced[cfg["id"]] = False
-                    self._set(now, cfg, st, False, why, "off")
-                    continue
-                protected, why, _ = self._guarantee(now, cfg, st)
-                if protected:
+                pre = self._preheat(now, cfg, st, shadow)
+                if pre:
                     forced[cfg["id"]] = True
-                    self._set(now, cfg, st, True, why, "protected")
+                    self._set(now, cfg, st, True, pre, "protected")
+                else:
+                    may_run, _, why = self._window(now, cfg)
+                    if not may_run:
+                        forced[cfg["id"]] = False
+                        self._set(now, cfg, st, False, why, "off")
+                        continue
+                    protected, why, _ = self._guarantee(now, cfg, st)
+                    if protected:
+                        forced[cfg["id"]] = True
+                        self._set(now, cfg, st, True, why, "protected")
             if forced.get(cfg["id"]):
                 remaining -= self._load_power(cfg, st, True)
                 remaining_avg -= self._load_power(cfg, st, True)
@@ -933,7 +1018,8 @@ class Engine:
             return (ts.amps or 0) * volts if ts.on else 0.0
         before = copy.deepcopy(ts)
         decision = tesla_ctl.decide(ts, now, cfg, want_a=target, source=source, why=why,
-                                    can_charge=can_charge, volts=volts)
+                                    can_charge=can_charge, volts=volts,
+                                    blocked=self._car_start_blocked(cfg))
         for n, cmd in enumerate(decision.commands, start=before.commands + 1):
             try:
                 if cmd.kind == "amps":
@@ -989,6 +1075,41 @@ class Engine:
                                                                          "charging" if ts.on else "waiting")
         car.reason = decision.reason or why
         return (ts.amps or 0) * volts if ts.on else 0.0
+
+    def _switch_state(self, now: datetime, cfg: dict, st: LoadState) -> bool | None:
+        """The load's switch, riding out short dropouts: a Zigbee plug that stops reporting keeps
+        doing what it was doing, so for up to DROPOUT_HOLD it counts as its last known state
+        (otherwise the pool's run time misses every dropout)."""
+        actual = self.ha.is_on(cfg.get("switch"))
+        if actual is not None:
+            if st.unavailable_since:
+                self.record(now, cfg["id"], "dropout_end",
+                            f"{cfg['name']} is reporting again ({'on' if actual else 'off'})", actual)
+            st.last_known_on, st.unavailable_since = actual, None
+            return actual
+        if st.last_known_on is None or not cfg.get("switch"):
+            return None
+        if not st.unavailable_since:
+            st.unavailable_since = now.isoformat()
+            self.record(now, cfg["id"], "dropout",
+                        f"{cfg['name']} stopped reporting: counting it as "
+                        f"{'on' if st.last_known_on else 'off'}, as it was, for up to "
+                        f"{int(DROPOUT_HOLD.total_seconds() // 3600)} h", st.last_known_on)
+        if now - datetime.fromisoformat(st.unavailable_since) > DROPOUT_HOLD:
+            return None
+        return st.last_known_on
+
+    def _car_start_blocked(self, car_cfg: dict) -> str:
+        """A higher-priority load on a grid-backed run (the hot water's noon or deadline
+        guarantee) means any solar would be shared with something already buying from the
+        grid: don't start the car on top of it."""
+        car_priority = float(car_cfg.get("priority", 2))
+        for cfg in self.settings.data["loads"]:
+            st = self.loads.get(cfg["id"])
+            if st and st.actual_on and st.status == "protected" \
+                    and float(cfg.get("priority", 9)) < car_priority:
+                return f"{cfg['name'].lower()} is on a grid-backed run"
+        return ""
 
     async def _tesla_wake(self, now: datetime, cfg: dict) -> None:
         """Wake the car (a paid wake-up), then let it come online before retrying."""

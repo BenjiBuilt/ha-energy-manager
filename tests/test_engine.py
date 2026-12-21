@@ -168,3 +168,77 @@ async def test_unavailable_switch_logged_once(house):
     rows = [r for r in house.engine.log if r["load"] == "pool"]
     assert len(rows) <= 2
     assert house.load("pool").status == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_a_switch_dropout_keeps_counting_its_last_known_state(tmp_path):
+    h = House(tmp_path, start="2026-12-19T11:00:00")
+    h.ha.put(POOL, "on")
+    await h.run(600)
+    before = h.load("pool").runtime_actual_s
+    h.ha.put(POOL, "unavailable")  # the Zigbee plug drops out for an hour, pump still running
+    await h.run(3600, step=60)
+    assert h.load("pool").runtime_actual_s - before >= 3500
+    assert any(e["action"] == "dropout" for e in h.engine.log)
+    h.ha.put(POOL, "on")
+    await h.run(60)
+    assert any(e["action"] == "dropout_end" for e in h.engine.log)
+
+
+@pytest.mark.asyncio
+async def test_a_long_dropout_stops_counting_after_three_hours(tmp_path):
+    h = House(tmp_path, start="2026-12-19T08:00:00")
+    h.ha.put(POOL, "on")
+    await h.run(60)
+    before = h.load("pool").runtime_actual_s
+    h.ha.put(POOL, "unavailable")
+    await h.run(5 * 3600, step=60)
+    counted = h.load("pool").runtime_actual_s - before
+    assert 3 * 3600 - 120 <= counted <= 3 * 3600 + 120
+
+
+class _Plan:
+    def __init__(self, short_h, day="2026-12-20"):
+        self.plan = {"loads": [{"load": "hot_water", "day": day, "status": "short",
+                                "need_h": 3.0, "done_h": 0.0, "solar_h": 3.0 - short_h}]}
+
+
+@pytest.mark.asyncio
+async def test_offpeak_preheat_on_a_short_day_and_no_noon_run(tmp_path):
+    h = House(tmp_path, start="2026-12-20T04:20:00")
+    cfg = h.settings.load_cfg("hot_water")
+    cfg["allow_offpeak_preheat"] = True
+    h.settings.load_cfg("pool")["mode"] = "off"
+    h.engine.planner = _Plan(short_h=2.5)
+    h.elevation = -10
+    await h.run(600)  # 04:30
+    await h.run(60)
+    hw = h.load("hot_water")
+    assert hw.virtual_on and "pre-heat" in hw.reason.lower()
+    assert hw.preheat_target_s == 1.5 * 3600  # capped at the 1.5 h maximum
+    await h.run(1.6 * 3600, step=60)  # past 06:00
+    assert hw.preheat_done and not hw.virtual_on
+    # a dull noon: the noon check would normally force it on; not today
+    h.time = h.time.replace(hour=12, minute=0)
+    h.elevation = 40
+    h.solar_w = 1500
+    await h.run(600)
+    assert not hw.virtual_on
+    assert any(e["action"] == "preheat" and "Pre-heat done" in e["reason"] for e in h.engine.log)
+
+
+@pytest.mark.asyncio
+async def test_no_preheat_when_the_forecast_covers_it_and_the_noon_check_still_applies(tmp_path):
+    h = House(tmp_path, start="2026-12-20T04:20:00")
+    h.settings.load_cfg("hot_water")["allow_offpeak_preheat"] = True
+    h.settings.load_cfg("pool")["mode"] = "off"
+    h.engine.planner = _Plan(short_h=0.0)
+    h.elevation = -10
+    await h.run(1800)
+    hw = h.load("hot_water")
+    assert not hw.virtual_on and hw.preheat_target_s == 0
+    h.time = h.time.replace(hour=12, minute=0)
+    h.elevation = 40
+    h.solar_w = 1500
+    await h.run(120)
+    assert hw.virtual_on and hw.status == "protected"  # the normal guarantee is the backstop

@@ -48,7 +48,10 @@ const LOAD = [
   ["noon_check.forecast_remaining_kwh", "…or less solar left than (kWh)", "num"],
   ["boost_minutes", "Boost length (min)", "num"],
   ["infer_thermostat", "Detect a hot tank from the grid meter", "bool", "Only used without a power sensor"],
-  ["allow_offpeak_preheat", "Allow off-peak pre-heat", "bool", "Plan suggests it; the engine doesn't act on it yet"],
+  ["allow_offpeak_preheat", "Off-peak pre-heat on short days", "bool", "When today's forecast leaves the daily minimum short of solar, heat in the last off-peak hours instead of buying at peak at noon. Spare solar still tops it up; the noon and deadline runs are skipped that day"],
+  ["preheat_start", "Pre-heat from", "time"],
+  ["preheat_end", "Pre-heat until", "time", "The end of off-peak"],
+  ["preheat_max_h", "Pre-heat for at most (h)", "num", "It also stops when the tank is hot"],
 ];
 
 const CAR = [
@@ -72,8 +75,11 @@ const CAR = [
   ["tesla_up_s", "Tesla: raise the current at most every (s)", "num"],
   ["tesla_down_s", "Tesla: lower the current at most every (s)", "num"],
   ["tesla_deadband_a", "Tesla: only change by at least (A)", "num"],
-  ["tesla_start_s", "Tesla: start once solar has covered the minimum for (s)", "num"],
+  ["tesla_start_a", "Tesla: start only when solar covers (A)", "num", "More than the minimum, so a start isn't on the edge: on an 8c off-peak plan, solar charging only pays when nearly all of it is solar"],
+  ["tesla_start_s", "Tesla: …for at least (s)", "num"],
+  ["tesla_last_start", "Tesla: no new solar starts after", "time"],
   ["tesla_stop_s", "Tesla: stop once solar has been short for (s)", "num"],
+  ["tesla_min_on_s", "Tesla: once started, charge for at least (s)", "num"],
   ["tesla_max_commands", "Tesla: commands a day, at most", "num", "Each costs about US$0.001 of the $10 monthly Fleet API allowance"],
   ["tesla_max_starts", "Tesla: starts a day, at most", "num", "Starting a sleeping car is a wake-up, about US$0.02 each"],
   ["charger_current", "Charger current (number entity)", "entity:number", "From the OCPP integration"],

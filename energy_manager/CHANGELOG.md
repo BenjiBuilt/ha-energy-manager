@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+From the 7-day review (15–21 Dec):
+
+- **Tesla solar charging is stricter.** Solar charging now only starts with 7 A (1.7 kW) to spare for 5 minutes, and stops after 3 minutes short (5 minutes minimum on). There are no new solar starts after 15:30 or while the hot water is on a grid-backed run. On an 8c off-peak plan it only pays when about 81% of the charge is solar; the old rules managed 72%. Old default stop and minimum-on times in saved settings are moved to the new ones.
+- **Hot water off-peak pre-heat** (`allow_offpeak_preheat`). At 04:30, if today's plan leaves the daily minimum short of solar, the app heats until 06:00 at off-peak, for up to 1.5 h, and stops early when the tank is hot. That day the noon check and the deadline run are skipped, so nothing is bought at peak for the hot water; spare solar still tops it up. If no pre-heat ran, the normal guarantee is still the backstop. The Plan page shows the pre-heat.
+- **Switch dropouts:** a load whose switch stops reporting (the pool's Zigbee plug) counts as its last known state for up to 3 hours, so its run time keeps counting.
+
 ## 0.9.11
 
 - **Tesla control:** a start refused with "is_charging" now counts as started (the car's own overnight schedule had just begun). It used to be logged as an error and retried every 5 minutes, as happened with the trip charge at midnight on 22 Dec. A stop refused with "not_charging" is handled the same way.

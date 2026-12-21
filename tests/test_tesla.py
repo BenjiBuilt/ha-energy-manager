@@ -60,16 +60,48 @@ def test_current_moves_slowly_and_in_steps():
     assert [(k, v) for _, k, v in sent] == [("amps", 9)]
 
 
-def test_stops_only_after_a_sustained_shortfall_and_minimum_on_time():
+def test_stops_three_minutes_into_a_shortfall_once_past_the_minimum_on_time():
     st = tc.TeslaState(amps=8, on=True, on_changed=at("2026-12-17T09:00").isoformat(),
                        amps_changed=at("2026-12-17T09:00").isoformat())
-    sent, t = run(st, at("2026-12-17T09:05"), [(300, 0)])
-    assert [(k, v) for _, k, v in sent] == [("amps", 5)]  # drops to the minimum first
-    sent, t = run(st, t, [(900, 0)])
+    sent, t = run(st, at("2026-12-17T09:05"), [(400, 0)])
     stops = [s for s in sent if s[1] == "stop"]
     assert len(stops) == 1
-    assert (stops[0][0] - at("2026-12-17T09:00")).total_seconds() >= 1200  # 20 min on
+    assert 170 <= (stops[0][0] - at("2026-12-17T09:05")).total_seconds() <= 200
     assert not st.on
+
+
+def test_a_start_straight_into_a_shortfall_still_runs_the_minimum_on_time():
+    st = tc.TeslaState(amps=8, on=True, on_changed=at("2026-12-17T09:00").isoformat(),
+                       amps_changed=at("2026-12-17T09:00").isoformat())
+    sent, t = run(st, at("2026-12-17T09:00"), [(400, 0)])
+    stops = [s for s in sent if s[1] == "stop"]
+    assert len(stops) == 1 and (stops[0][0] - at("2026-12-17T09:00")).total_seconds() >= 300
+
+
+def test_start_needs_more_than_the_minimum():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T10:00"), [(900, 6)])  # 6 A covered for 15 min: not enough
+    assert sent == []
+    sent, _ = run(st, at("2026-12-17T10:15"), [(330, 7)])
+    assert [(k, v) for _, k, v in sent] == [("amps", 7), ("start", 7)]
+
+
+def test_no_new_solar_start_late_in_the_day_or_on_top_of_a_grid_backed_run():
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T15:31"), [(900, 15)])
+    assert sent == []
+    st = tc.TeslaState(amps=15)
+    t = at("2026-12-17T12:00")
+    for _ in range(60):
+        t += timedelta(seconds=10)
+        d = tc.decide(st, t, CFG, want_a=15, source="solar", why="test", can_charge=True, volts=240,
+                      blocked="hot water is on a grid-backed run")
+        assert not d.commands
+    assert "grid-backed" in d.reason
+    # a grid charge (trip, fast) isn't held back by either
+    st = tc.TeslaState(amps=15)
+    sent, _ = run(st, at("2026-12-17T16:00"), [(30, 15)], source="grid")
+    assert [k for _, k, _ in sent] == ["start"]
 
 
 def test_daily_command_budget_keeps_a_stop_in_reserve():
@@ -457,3 +489,15 @@ async def test_start_refused_because_the_car_is_already_charging_counts_as_start
     assert h.engine.tesla.on
     assert len([c for c in h.ha.calls if c[0] == "failed"]) == 1  # not retried every 5 minutes
     assert not any(e["action"] == "error" for e in h.engine.log)
+
+
+@pytest.mark.asyncio
+async def test_no_solar_start_while_the_hot_water_is_on_a_grid_backed_run(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-21T12:00:00")
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.ha.put("switch.shellypro1_hotwatersystem", "on")  # the old automation's noon run
+    h.solar_w = 9000
+    await h.run(900)
+    assert h.engine.loads["hot_water"].status == "protected"
+    assert tesla_calls(h) == []
+    assert "grid-backed" in h.engine.car.reason

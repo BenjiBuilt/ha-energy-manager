@@ -22,10 +22,14 @@ Every 10 seconds the app works out *spare solar for managed loads*: what's being
 1. Applies manual modes: **On**, **Off** and **Boost** (on for a set time, then back to Auto).
 2. Keeps each load inside its allowed hours.
 3. Applies the **guarantee**: if a load won't reach its daily minimum by its deadline, it runs from the grid as late as possible. The hot water also has a **noon check**: if it's behind and not enough solar is forecast for the afternoon, it starts at noon.
+   - **Off-peak pre-heat** (hot water, if turned on): at 04:30 the app looks at today's plan. If the forecast leaves the daily minimum short of solar, it heats until the end of off-peak (06:00), for up to 1.5 h, and stops early if the tank goes hot. On a day that was pre-heated, the noon check and the deadline run are skipped, so nothing is bought at peak for the hot water. Spare solar still tops it up during the day. If the morning looked fine and no pre-heat ran, the normal guarantee is still the backstop.
+   - Why: on a plan with cheap off-peak (8c), heating from the grid at peak (about 30c) is the expensive part. Solar heating only beats the 8c overnight rate when at least ~3 kW of the 3.7 kW element comes from the sun.
 4. Hands spare solar to loads by priority. A load starts when spare solar is above its start threshold, both now and on the 2-minute average, for its hold time, and the sun is high enough.
 5. Sheds loads, lowest priority first, when the house would import more than the limit for the stop hold time. Minimum on and off times stop short cycling.
 
 If the grid meter goes quiet the app makes no new starts until it's back. If Home Assistant is unreachable nothing is switched.
+
+If a load's switch stops reporting (a Zigbee dropout), it counts as its last known state for up to 3 hours, so the run time keeps counting while the pump carries on.
 
 ### Hot water without a meter
 
@@ -65,8 +69,9 @@ The portable charger can't be controlled, but the car can. With **Charger contro
 Every change is a Tesla Fleet API command, which uses up the $10 monthly allowance. Starting a sleeping car also costs a wake-up. So the control is deliberately slow:
 
 - **Changes:** whole steps of 2 A or more. Up at most every 5 minutes, down every 2 minutes.
-- **Start:** after 5 minutes of enough spare solar for the minimum current (5 A).
-- **Stop:** after 10 minutes short. Charging stays on, or off, for at least 20 minutes.
+- **Start:** after 5 minutes of spare solar for 7 A (1.7 kW), not just the 5 A minimum. No new solar starts after 15:30, or while the hot water is on a grid-backed run (its noon or deadline guarantee).
+- **Stop:** after 3 minutes short, once it has charged for at least 5 minutes. After a stop it waits 20 minutes before starting again.
+- **Why so strict:** on an 8c off-peak plan, a kWh of solar in the car saves only 5c (8c minus the 3c feed-in), while a kWh bought at peak instead of off-peak costs 22c more. Solar charging only pays when at least ~81% of it is solar. Over 17–21 Dec the looser rules managed 72%.
 - **Daily limits:** at most 40 commands and 4 starts. The last command is kept back so charging can always be stopped.
 - **Live:** it runs even while the rest of the app is in shadow mode.
 - **Hot water first:** while the old automations run the loads, it keeps back the hot water's start threshold until the hot water has had its daily minimum.

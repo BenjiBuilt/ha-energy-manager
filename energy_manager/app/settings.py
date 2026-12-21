@@ -96,7 +96,12 @@ DEFAULTS: dict[str, Any] = {
             "min_sun_elevation": 10,
             "noon_check": {"enabled": True, "time": "12:00", "progress_h": 1.5,
                            "forecast_remaining_kwh": 15.0},
+            # On a day the forecast leaves short of solar, heat at off-peak before it ends
+            # (and skip the noon and deadline runs at peak that day)
             "allow_offpeak_preheat": False,
+            "preheat_start": "04:30",
+            "preheat_end": "06:00",
+            "preheat_max_h": 1.5,
             "infer_thermostat": True,
         },
         {
@@ -238,6 +243,14 @@ class Settings:
                 saved = json.load(fh)
             # Lists (loads, devices, plans) are replaced whole, not merged item by item.
             self.data = _merge(DEFAULTS, saved)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Move settings still on an old default to the new one (a value someone chose is kept)."""
+        car = self.data.get("car") or {}
+        for key, old, new in (("tesla_stop_s", 600, 180), ("tesla_min_on_s", 1200, 300)):
+            if car.get(key) == old:
+                car[key] = new
 
     def save(self) -> None:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)

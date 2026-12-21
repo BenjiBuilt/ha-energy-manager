@@ -11,9 +11,10 @@ moves slowly on purpose:
 
 - the current only changes by `deadband_a` amps or more, and no sooner than
   `up_s` after the last change going up or `down_s` going down
-- charging starts once spare solar has covered the minimum current for `start_s`,
-  and stops once it has been short for `stop_s`; it stays on (or off) for at least
-  `min_on_s` (or `min_off_s`)
+- charging starts once spare solar has covered `start_a` (more than the minimum) for
+  `start_s`, not after `last_start`, and not while a higher-priority load is on a
+  grid-backed run; it stops once it has been short for `stop_s`, and stays on (or off)
+  for at least `min_on_s` (or `min_off_s`)
 - at most `max_commands` commands and `max_starts` starts a day. The last command
   is kept back so charging can always be stopped.
 
@@ -40,9 +41,14 @@ DEFAULTS = {
     "tesla_down_s": 120,     # and only once it has wanted less for this long
     "tesla_dip_s": 240,      # short dips (a hot-water thermostat, a cloud) don't restart the countdown
     "tesla_start_s": 300,
-    "tesla_stop_s": 600,
-    "tesla_min_on_s": 1200,
+    # On a plan with cheap off-peak (8c), solar charging only saves the 5c between that and
+    # the 3c feed-in, while every kWh bought at peak instead costs 22c more: it only pays when
+    # at least ~81% of the charge is solar. So: start only with clear spare, stop quickly.
+    "tesla_start_a": 7,      # solar must cover this much (not just the minimum) to start
+    "tesla_stop_s": 180,
+    "tesla_min_on_s": 300,
     "tesla_min_off_s": 1200,
+    "tesla_last_start": "15:30",  # no new solar starts after this: the sun only fades from here
     "tesla_max_commands": 40,
     "tesla_max_starts": 4,
     "tesla_buffer_w": 150,  # spare solar left unused, so small dips don't import
@@ -173,8 +179,9 @@ def _newer_than_commands(st: TeslaState, reported: datetime) -> bool:
 
 
 def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str, why: str,
-           can_charge: bool, volts: float) -> Decision:
-    """What to send the car now. want_a is the current the engine would like (0 = stop)."""
+           can_charge: bool, volts: float, blocked: str = "") -> Decision:
+    """What to send the car now. want_a is the current the engine would like (0 = stop).
+    `blocked` says why a new solar start isn't allowed right now (empty if it is)."""
     st.new_day(now)
     min_a, max_a = int(cfg_get(cfg, "tesla_min_a")), int(cfg_get(cfg, "tesla_max_a"))
     budget = int(cfg_get(cfg, "tesla_max_commands"))
@@ -195,7 +202,20 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
 
     # ---- not charging: start?
     if not st.on:
-        if target < min_a:
+        start_a = min_a if grid else max(min_a, int(cfg_get(cfg, "tesla_start_a")))
+        if not grid and target >= start_a:
+            late = str(cfg_get(cfg, "tesla_last_start") or "")
+            if late and now.strftime("%H:%M") >= late:
+                st.ok_since = None
+                out.reason = f"{why}, but it's after {late}: no new solar starts this late (the sun only fades)"
+                return out
+            if blocked:
+                st.ok_since = None
+                out.reason = f"{why}, but {blocked}"
+                return out
+        if target < start_a:
+            if min_a <= target < start_a:
+                why = f"{why}: waiting for {start_a} A ({start_a * volts / 1000:.1f} kW) before starting"
             # a short dip doesn't throw away the time already counted
             if not st.short_since:
                 st.short_since = now.isoformat()

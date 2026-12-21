@@ -36,6 +36,7 @@ class AppState:
         self.forecaster = Forecaster(self.ha, self.settings, DATA_DIR)
         self.engine = Engine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.planner = Planner(self.ha, self.settings, self.tariff, self.forecaster, self.engine)
+        self.engine.planner = self.planner  # the off-peak pre-heat reads today's plan
         self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
         self.whatif = WhatIf(self.ha, self.settings, self.tariff)
         self._lock = asyncio.Lock()

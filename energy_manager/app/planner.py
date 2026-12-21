@@ -198,18 +198,19 @@ class Planner:
                 s["runs"].append({"load": cfg["id"], "source": "solar", "h": round(take, 3)})
                 entry["solar_h"] += take
                 entry["cost_c"] += cost
-            # 2. Grid top-up before the deadline
-            if hours_left > 0.01:
+            # 2. Grid top-up: the off-peak pre-heat on a short day, else before the deadline
+            preheat = self._preheat_plan(cfg, st, day, slots, entry, now) \
+                if cfg.get("allow_offpeak_preheat") and hours_left > 0.01 else None
+            if preheat is not None:
+                hours_left = preheat
+            if hours_left > 0.01 and preheat is None:
                 taken = {r["t"] for r in entry["runs"]}
                 before = [s for s in open_slots if s["t"] not in taken
                           and datetime.fromisoformat(s["t"]) < deadline]
-                if cfg.get("allow_offpeak_preheat"):
-                    before.sort(key=lambda s: (s["import_c"], s["t"]))
-                else:
-                    before.sort(key=lambda s: s["t"], reverse=True)  # as late as possible
+                before.sort(key=lambda s: s["t"], reverse=True)  # as late as possible
                 late_ok = not before  # deadline already passed: catch up straight away
                 pool = before if before else [s for s in open_slots if s["t"] not in taken]
-                fill_late = bool(before) and not cfg.get("allow_offpeak_preheat")
+                fill_late = bool(before)
                 for s in pool:
                     if hours_left <= 0.01:
                         break
@@ -240,6 +241,8 @@ class Planner:
                     entry["grid_cost_c"] += grid_kwh * s["import_c"]
                     entry["cost_c"] += cost
                 entry["late"] = late_ok
+            if preheat is not None:
+                entry["preheat"] = True
             entry["runs"].sort(key=lambda r: r["t"])
             entry["blocks"] = _blocks(entry["runs"])
             entry["short_h"] = round(max(hours_left, 0), 2)
@@ -249,7 +252,7 @@ class Planner:
             entry["grid_cost_c"] = round(entry["grid_cost_c"], 1)
             entry["status"] = ("solar" if entry["grid_h"] == 0 and entry["short_h"] == 0
                                else "short" if entry["short_h"] > 0 else "grid")
-            if entry["grid_h"] > 0 and not cfg.get("allow_offpeak_preheat"):
+            if entry["grid_h"] > 0 and not cfg.get("allow_offpeak_preheat") and not entry.get("preheat"):
                 offpeak = self._offpeak_price(day, tariff)
                 if offpeak is not None and entry["grid_kwh"] > 0:
                     avg_c = entry["grid_cost_c"] / entry["grid_kwh"]
@@ -259,6 +262,43 @@ class Planner:
                         entry["offpeak_c"] = offpeak
             out.append(entry)
         return out
+
+    def _preheat_plan(self, cfg: dict, st, day, slots: list[dict], entry: dict, now: datetime) -> float | None:
+        """Plan the off-peak pre-heat the way the engine runs it. Returns the hours left short
+        after it (spare solar may still cover them; nothing is planned at peak), or None when
+        the normal deadline top-up applies (the pre-heat window has passed without one)."""
+        hours_left = max(float(entry["need_h"]) - float(entry["done_h"]) - entry["solar_h"], 0.0)
+        done_today = bool(st and st.preheat_day == day.isoformat() and st.preheat_done)
+        if done_today:
+            return hours_left
+        w_start = _hhmm(day, cfg.get("preheat_start", "04:30"), self.tz)
+        w_end = _hhmm(day, cfg.get("preheat_end", "06:00"), self.tz)
+        if now >= w_end:
+            return None  # no pre-heat this morning: the normal guarantee is the backstop
+        budget = min(hours_left, float(cfg.get("preheat_max_h", 1.5)))
+        if budget < 1 / 6:
+            return hours_left
+        power = float(cfg.get("rated_power_w", 0))
+        for s in slots:
+            t = datetime.fromisoformat(s["t"])
+            lo, hi = max(t, w_start, now), min(t + timedelta(hours=1), w_end)
+            cap = (hi - lo).total_seconds() / 3600
+            if cap <= 0.01 or budget <= 0.01:
+                continue
+            take = min(cap, budget)
+            kwh = power * take / 1000
+            cost = kwh * s["import_c"]
+            entry["runs"].append({"t": s["t"], "start": lo.isoformat(), "h": round(take, 3),
+                                  "source": "grid", "kwh": round(kwh, 2), "cost_c": round(cost, 1),
+                                  "solar_share": 0.0, "preheat": True})
+            s["runs"].append({"load": cfg["id"], "source": "grid", "h": round(take, 3)})
+            entry["grid_h"] += take
+            entry["grid_kwh"] += kwh
+            entry["grid_cost_c"] += cost
+            entry["cost_c"] += cost
+            budget -= take
+            hours_left -= take
+        return max(hours_left, 0.0)
 
     def _day_summary(self, day0: datetime, slots: list[dict], loads: list[dict],
                      now: datetime, tariff) -> dict[str, Any]:
