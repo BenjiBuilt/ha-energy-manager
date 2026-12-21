@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.11
+
+- **Tesla control:** a start refused with "is_charging" now counts as started (the car's own overnight schedule had just begun). It used to be logged as an error and retried every 5 minutes, as happened with the trip charge at midnight on 22 Dec. A stop refused with "not_charging" is handled the same way.
+
 ## 0.9.10
 
 - **Tesla control: a finished charge no longer shows as still charging.** The car stops reporting once it falls asleep, so when its overnight schedule ended at 6 am Home Assistant could keep saying "charging" for hours. The car tile and "Using now" then showed a phantom 3.5 kW. Energy Manager now checks the house meter: if the whole house uses less than 60% of what the car alone would draw for 2 minutes, the car isn't charging.

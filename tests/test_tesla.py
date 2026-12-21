@@ -434,3 +434,26 @@ async def test_real_charging_under_a_cloud_is_not_mistaken_for_stopped(tmp_path)
     h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
     await h.run(900)
     assert h.engine.tesla.on and h.engine.car.charging_w > 3000
+
+
+@pytest.mark.asyncio
+async def test_start_refused_because_the_car_is_already_charging_counts_as_started(tmp_path):
+    from app.ha import HAError
+    h = TeslaHouse(tmp_path, "2026-12-22T00:00:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.settings.data["car"]["mode"] = "fast"
+    real_call = h.ha.call_service
+
+    async def call(domain, service, entity_id=None, data=None):
+        if domain == "switch" and service == "turn_on":
+            h.ha.calls.append(("failed", service, entity_id, data))
+            h.ha.put(TeslaHouse.SW, "on")  # it is charging: its own schedule beat us to it
+            raise HAError({"code": "home_assistant_error", "message": "Command was unsuccessful: is_charging"})
+        return await real_call(domain, service, entity_id, data)
+
+    h.ha.call_service = call
+    await h.run(120)
+    assert h.engine.tesla.on
+    assert len([c for c in h.ha.calls if c[0] == "failed"]) == 1  # not retried every 5 minutes
+    assert not any(e["action"] == "error" for e in h.engine.log)

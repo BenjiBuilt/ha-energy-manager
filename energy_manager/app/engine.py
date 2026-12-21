@@ -952,6 +952,16 @@ class Engine:
                 self.record(now, "car", "tesla", f"{ts.last}: {cmd.why} (Tesla command {n} "
                             f"of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)", car.charging_w)
             except Exception as err:  # noqa: BLE001
+                text = str(err).lower()
+                if (cmd.kind == "start" and "is_charging" in text) or \
+                        (cmd.kind == "stop" and "not_charging" in text):
+                    # The car was already doing it (its own schedule started a charge a moment
+                    # earlier): that's the outcome we wanted, so carry on as if it worked.
+                    ts.last = "Already charging" if cmd.kind == "start" else "Already stopped"
+                    ts.last_at = now.isoformat()
+                    self.record(now, "car", "tesla", f"{ts.last}: {cmd.why} (Tesla command {n} "
+                                f"of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)", car.charging_w)
+                    continue
                 # Nothing after the failed command happened: go back to how things were
                 # (keeping the count, since Tesla bills failed commands too)
                 sent = n - before.commands
