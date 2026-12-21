@@ -896,12 +896,15 @@ class Engine:
                     await self.ha.call_service("number", "set_value", tesla_ctl.cfg_get(cfg, "tesla_current"),
                                                {"value": cmd.value})
                     ts.last = f"Set {cmd.value} A"
+                    ts.last_at = now.isoformat()
                 elif cmd.kind == "start":
                     await self.ha.call_service("switch", "turn_on", tesla_ctl.cfg_get(cfg, "tesla_switch"))
                     ts.last = f"Started at {cmd.value} A"
+                    ts.last_at = now.isoformat()
                 else:
                     await self.ha.call_service("switch", "turn_off", tesla_ctl.cfg_get(cfg, "tesla_switch"))
                     ts.last = "Stopped"
+                    ts.last_at = now.isoformat()
                 self.record(now, "car", "tesla", f"{ts.last}: {cmd.why} (Tesla command {n} "
                             f"of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)", car.charging_w)
             except Exception as err:  # noqa: BLE001
@@ -1010,6 +1013,7 @@ class Engine:
         ts.night_amps_day, ts.night_amps_retry = today, None
         ts.amps, ts.amps_changed = max_a, now.isoformat()
         ts.last = f"Overnight {max_a} A"
+        ts.last_at = now.isoformat()
         self.record(now, "car", "tesla",
                     f"Overnight top-up put back on full current: {current:.0f} A → {max_a} A "
                     f"(Tesla command {ts.commands} of {tesla_ctl.cfg_get(cfg, 'tesla_max_commands')} today)",
@@ -1129,6 +1133,9 @@ class Engine:
                 "rated_power_w": cfg.get("rated_power_w"),
                 "heating": st.heating, "tank_full_until": st.tank_full_until,
             })
+        # The daily counts only roll over when the Tesla control runs, which it doesn't while
+        # the car is away or unplugged: roll them here too, so the tile never shows yesterday's.
+        self.tesla.new_day(self.now())
         return {"loads": loads, "car": asdict(self.car), "tesla": {**asdict(self.tesla), "cost_usd": self.tesla.cost_usd()},
                 "snapshot": self.snapshot,
                 "today": asdict(self.today) if self.today else None}

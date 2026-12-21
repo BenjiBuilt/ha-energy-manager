@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.9
+
+- **Tesla command count fix:** the "N of 40 commands today" count only rolled over when the Tesla control ran, which it doesn't while the car is away or unplugged. So the tile kept showing an old day's count (e.g. Friday's 19 on Monday). It now resets at midnight regardless.
+- **Car tile:** while the car is away or unplugged, the tile now says the Tesla connection is idle and nothing is sent. The last command now shows when it was sent.
+
 ## 0.9.8
 
 - **Temporary Tesla control: overnight full current.** When the car's own off-peak schedule starts charging and the current is below 15 A (left low by solar following), Energy Manager sets it back to 15 A. It uses one command and no wake-up, at most once a night, and does it whatever the car's mode is. This goes when the Tesla control is removed.

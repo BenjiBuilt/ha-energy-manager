@@ -80,6 +80,7 @@ class TeslaState:
     low_since: str | None = None     # it has wanted a lower current since
     hands_off: str = ""              # why we're leaving the car alone, if we are
     last: str = ""                   # last command sent, for the tile
+    last_at: str | None = None       # when it was sent
     wakes: int = 0                   # wake-ups sent today
     woke_at: str | None = None
     retry_at: str | None = None      # don't try commands again before this (car waking up)

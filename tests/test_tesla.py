@@ -380,3 +380,15 @@ async def test_overnight_current_left_alone_when_already_full_or_not_plugged_in(
     h.ha.put("sensor.car_charging", "disconnected")
     await h.run(1800, step=60)
     assert tesla_calls(h) == []
+
+
+@pytest.mark.asyncio
+async def test_command_count_rolls_over_even_while_the_car_is_away(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-21T11:00:00")
+    h.engine.tesla.day, h.engine.tesla.commands = "2026-12-19", 19
+    h.ha.put("device_tracker.car", "not_home")
+    h.ha.put("binary_sensor.car_plugged", "off")
+    await h.run(60)
+    status = h.engine.status()
+    assert status["tesla"]["commands"] == 0 and status["tesla"]["day"] == "2026-12-21"
+    assert tesla_calls(h) == []

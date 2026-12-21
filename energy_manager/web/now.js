@@ -267,7 +267,11 @@ function carTile(car, ts) {
   const chip = watch ? (car.would_a ? `<span class="chip ${car.source === "solar" ? "good" : "accent"}">Would charge</span>` : `<span class="chip">Watching</span>`)
     : car.status === "manual" ? `<span class="chip">Hands off</span>`
     : `<span class="chip ${car.status === "charging" ? "good" : ""}">${car.status === "charging" ? (car.source === "grid" ? "Grid top-up" : "Solar") : "Waiting"}</span>`;
-  const tesla = cfg.control === "tesla" && ts ? `<div class="tile-meta muted">Via the Tesla app connection · ${ts.commands || 0} of ${cfg.tesla_max_commands || 40} commands today (about US$${(ts.cost_usd || 0).toFixed(2)})${ts.last ? ` · last: ${esc(ts.last)}` : ""}</div>` : "";
+  const lastTxt = ts?.last ? ` · last: ${esc(ts.last)}${ts.last_at ? ` ${esc(EM.whenShort(ts.last_at))}` : ""}` : "";
+  const tesla = cfg.control === "tesla" && ts ? `<div class="tile-meta muted">${
+    !(car.plugged && car.home) && !ts.commands
+      ? `Tesla connection idle: nothing is sent while ${esc(cfg.name || "the car")} is ${car.home ? "unplugged" : "away"}${lastTxt}`
+      : `Via the Tesla app connection · ${ts.commands || 0} of ${cfg.tesla_max_commands || 40} commands today (about US$${(ts.cost_usd || 0).toFixed(2)})${lastTxt}`}</div>` : "";
   const need = target ? (cp.need_kwh > 0
     ? `<div class="tile-meta"><b>${target.soc}% by ${esc(target.label)}</b> for ${esc(target.why)}: ${cp.start ? `top-up ${esc(EM.time(cp.start))} – ${esc(EM.time(cp.end))} ≈ ${fmtC(cp.cost_c)}` : `${cp.need_kwh.toFixed(1)} kWh to go`}</div>`
     : `<div class="tile-meta">✓ Has the ${target.soc}% needed for ${esc(target.label)}</div>`) : "";

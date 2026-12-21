@@ -50,6 +50,14 @@ EM.fmtH = (h) => {
   const m = Math.round(h * 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 };
+// "3:33 pm" today, "Fri 3:33 pm" within the week, else the date
+EM.whenShort = (iso) => {
+  const d = new Date(iso), now = new Date();
+  const t = d.toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return t;
+  if (now - d < 6 * 864e5) return `${d.toLocaleDateString("en-AU", { weekday: "short" })} ${t}`;
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "short" });
+};
 EM.time = (iso) => (iso ? new Date(iso).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }) : "–");
 EM.dayLabel = (d) => new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
 EM.isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
