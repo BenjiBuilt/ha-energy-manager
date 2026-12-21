@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.10
+
+- **Tesla control: a finished charge no longer shows as still charging.** The car stops reporting once it falls asleep, so when its overnight schedule ended at 6 am Home Assistant could keep saying "charging" for hours. The car tile and "Using now" then showed a phantom 3.5 kW. Energy Manager now checks the house meter: if the whole house uses less than 60% of what the car alone would draw for 2 minutes, the car isn't charging.
+  - **Car's own charge:** marked finished, and solar following resumes.
+  - **Energy Manager's own charge:** treated as stopped from the car, and not restarted for an hour.
+
 ## 0.9.9
 
 - **Tesla command count fix:** the "N of 40 commands today" count only rolled over when the Tesla control ran, which it doesn't while the car is away or unplugged. So the tile kept showing an old day's count (e.g. Friday's 19 on Monday). It now resets at midnight regardless.

@@ -702,7 +702,51 @@ class Engine:
                 ts.on = False
                 if ts.hands_off.startswith(tesla_ctl.EXTERNAL):
                     ts.hands_off = ""
+            self._check_car_drawing(cfg)
             car.charging_w = (ts.amps or 0) * self._car_volts(cfg) if ts.on else 0.0
+
+    def _house_w(self) -> float | None:
+        """What the whole house is using now (solar + grid), or None if a reading is missing."""
+        grid = self._grid_w()
+        if grid is None:
+            return None
+        solar = 0.0
+        for array in self.settings.data["solar"]:
+            w = self.ha.power_w(array.get("power"))
+            if w is None:
+                return None
+            solar += w
+        return max(solar + grid, 0.0)
+
+    def _check_car_drawing(self, cfg: dict) -> None:
+        """The car reports only every ~10 minutes and not at all once asleep, so a charge that
+        ended (the overnight schedule finishing, the car reaching its limit) can stay "charging"
+        in Home Assistant for hours. The house meter can't lie: if the whole house has used less
+        than the car alone would draw for 2 minutes, the car isn't charging."""
+        ts, now = self.tesla, self.now()
+        expected = (ts.amps or 0) * self._car_volts(cfg)
+        house = self._house_w()
+        if not ts.on or expected < 500 or house is None or house >= expected * 0.6:
+            ts.not_drawing_since = None
+            return
+        since = tesla_ctl._since(now, ts.not_drawing_since)
+        if since is None:
+            ts.not_drawing_since = now.isoformat()
+            return
+        if since < 120:
+            return
+        external = ts.hands_off.startswith(tesla_ctl.EXTERNAL)
+        ts.on, ts.on_changed, ts.not_drawing_since = False, now.isoformat(), None
+        if external:
+            ts.hands_off = ""
+            why = (f"Charging has finished: the whole house is using {house:.0f} W, less than the car "
+                   f"alone would draw ({expected:.0f} W). The car hadn't reported it yet.")
+        else:
+            ts.hands_off = ("The car isn't drawing power (stopped, full or asleep): "
+                            "not trying again for an hour")
+            why = (f"The car isn't drawing power: the whole house is using {house:.0f} W, less than "
+                   f"the {expected:.0f} W charge Energy Manager set")
+        self.record(now, "car", "info", why, 0.0)
 
     def _car_volts(self, cfg: dict) -> float:
         v = self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_voltage")) if cfg.get("control") == "tesla" else None

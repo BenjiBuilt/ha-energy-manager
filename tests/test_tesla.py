@@ -392,3 +392,45 @@ async def test_command_count_rolls_over_even_while_the_car_is_away(tmp_path):
     status = h.engine.status()
     assert status["tesla"]["commands"] == 0 and status["tesla"]["day"] == "2026-12-21"
     assert tesla_calls(h) == []
+
+
+@pytest.mark.asyncio
+async def test_finished_overnight_charge_still_reported_as_charging_is_caught_by_the_meter(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-22T05:40:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    for array in h.settings.data["solar"]:
+        h.ha.put(array["power"], 0, unit_of_measurement="W")
+
+    def car_reports(state):
+        h.ha.put("sensor.car_charging", state)
+        h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
+
+    # the car's own schedule is charging at 15 A
+    h.ha.put(TeslaHouse.SW, "on")
+    car_reports("charging")
+    await h.run(300)
+    assert h.engine.tesla.on and h.engine.car.charging_w > 3000
+    # 6 am: the schedule ends and the car goes to sleep before Home Assistant hears about it
+    h.ha.put(TeslaHouse.SW, "off")  # it stops drawing...
+    await h.run(60)
+    assert h.engine.car.charging_w > 3000  # ...but nothing has said so yet
+    await h.run(120)
+    assert not h.engine.tesla.on and h.engine.car.charging_w == 0
+    assert h.engine.tesla.hands_off == ""  # back to following solar
+    assert any("Charging has finished" in e["reason"] for e in h.engine.log)
+    assert tesla_calls(h) == []
+
+
+@pytest.mark.asyncio
+async def test_real_charging_under_a_cloud_is_not_mistaken_for_stopped(tmp_path):
+    h = TeslaHouse(tmp_path, "2026-12-22T05:40:00")
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    for array in h.settings.data["solar"]:
+        h.ha.put(array["power"], 0, unit_of_measurement="W")
+    h.ha.put(TeslaHouse.SW, "on")
+    h.ha.put("sensor.car_charging", "charging")
+    h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
+    await h.run(900)
+    assert h.engine.tesla.on and h.engine.car.charging_w > 3000
