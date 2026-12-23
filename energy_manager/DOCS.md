@@ -37,6 +37,12 @@ If a load's switch stops reporting (a Zigbee dropout), it counts as its last kno
 
 The element is metered by a Shelly EM Gen4 at the tank (CT on the element, DS18B20 on the outlet pipe). With the relay on, under 300 W for 20 s means the thermostat is open (tank hot): the element's power isn't counted against spare solar, so the pool and car get it, and the relay can stay on so the element picks up again by itself when hot water is used. The meter also gives the real kWh into the tank each day and how much of it came from the grid. The reading is taken as an absolute value, so the CT's direction doesn't matter. Without a meter the app falls back to reading the step in the grid meter. The temperature is shown and logged only: on the outlet pipe it reads the pipe, which cools between draws, not the tank.
 
+**Hot by the deadline.** With the meter, the daily minimum can be "the tank is hot by the deadline" instead of hours of run time (Settings → Loads → Daily minimum is: hot). Hot means the thermostat cut out today and the tank hasn't been used since (the element drew again, or the top of the tank dropped 3 °C below its reading at the cut-out). Every grid run ends when the thermostat cuts out. On a day whose forecast won't get the tank hot, it pre-heats at least 80% of a typical reheat at off-peak, finishing at 06:00, and solar does the rest. A typical reheat is the median of the element's daily kWh over the last week.
+
+**Alerts.** Set Settings → Site → Send alerts to (a notify action). The hot water raises: relay on, no draw and the tank cold; drawing with the relay off; over 75 °C; not hot for 7 days; meter or probe offline. `sensor.energy_manager_alerts` counts what's active.
+
+**Heat loss.** Overnight cooling of the top of the tank, with the tank size set, gives the standing loss in watts and today's hot water use.
+
 **Comparison with the old automations (temporary).** While live, the old hot water and pool rules run alongside as a simulation that never switches anything. The Compare page shows, day by day, run times, grid import and export and cost for what Energy Manager really did against what the old rules would have done, and `sensor.energy_manager_vs_old_rules` has today's difference. Turn it off with `compare_old` when it has served its purpose.
 
 ## Car charging

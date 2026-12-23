@@ -221,8 +221,10 @@ function modeSeg(id, mode, boosting, modes) {
 
 function loadTile(l, shadow) {
   const boosting = !!l.boost_until;
-  const runtime = shadow ? l.runtime_virtual_h : l.runtime_actual_h;
-  const need = l.daily_min_h || 0;
+  // "hot" mode: the ring is heating time against a typical reheat, full once the tank is hot
+  const hotMode = l.hot && l.hot.mode === "hot";
+  const need = hotMode ? Math.round(10 * l.hot.refill_kwh / ((l.rated_power_w || 3600) / 1000)) / 10 : (l.daily_min_h || 0);
+  const runtime = hotMode ? (l.hot.met ? need : Math.min(l.hot.heat_h_today, need * 0.99)) : (shadow ? l.runtime_virtual_h : l.runtime_actual_h);
   const [statusText, statusTone] = STATUS[l.status] || [l.status, ""];
   const on = l.actual_on;
   const hot = l.tank_full_until && new Date(l.tank_full_until) > new Date();
@@ -231,7 +233,7 @@ function loadTile(l, shadow) {
       ${ring(48, 48, 40, [{ v: l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
       ${shadow ? `<circle cx="48" cy="48" r="29" fill="none" stroke="var(--track)" stroke-width="4"/>${ring(48, 48, 29, [{ v: l.runtime_virtual_h, colour: "var(--shadow-tint)" }], need, 4).replace(/<circle[^>]*var\(--track\)[^>]*\/>/, "")}` : ""}
       <text x="48" y="48" text-anchor="middle" class="ring-val">${runtime >= need ? "✓" : runtime.toFixed(1)}</text>
-      <text x="48" y="63" text-anchor="middle" class="ring-sub">${runtime >= need ? "done" : `of ${need} h`}</text></svg>` : "";
+      <text x="48" y="63" text-anchor="middle" class="ring-sub">${runtime >= need ? (hotMode ? "hot" : "done") : `of ${need} h`}</text></svg>` : "";
   return `<div class="tile ${drawing ? "is-on" : ""}">
     <div class="tile-head">
       <span class="tile-ico ${drawing ? "on" : ""}">${EM.iconFor(l.icon)}</span>
@@ -243,13 +245,24 @@ function loadTile(l, shadow) {
       ${ringSvg}
       <div class="tile-text">
         <div class="tile-reason">${esc(l.reason)}</div>
-        ${need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
+        ${need ? `<div class="tile-meta">${hotMode && l.hot.met ? `Hot for today` : runtime >= need && !hotMode ? `Daily ${need} h done` : hotMode ? `Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if needed` : ""}` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
         ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
+        ${l.hot ? hotMeta(l.hot) : ""}
         ${shadow ? `<div class="tile-meta"><span class="key-dot" style="background:var(--home)"></span>Ran ${fmtH(l.runtime_actual_h)} <span class="key-dot" style="background:var(--shadow-tint)"></span>App ${fmtH(l.runtime_virtual_h)} · ${l.agree ? '<span class="agree">agrees now</span>' : `<span class="disagree">app says ${l.decision_on ? "on" : "off"}</span>`}</div>` : ""}
       </div>
     </div>
     ${modeSeg(l.id, l.mode, boosting, MODE_LABELS)}
   </div>`;
+}
+
+function hotMeta(h) {
+  const parts = [];
+  if (h.mode === "hot") parts.push(h.met ? `<span class="agree">Hot since ${EM.time(h.last_cutout)}</span>`
+    : h.used_since ? "Used since it was hot: needs heat" : "Not hot yet today");
+  if (h.loss_c_h !== null && h.loss_c_h !== undefined) parts.push(`Loses ${h.loss_c_h.toFixed(2)} °C/h${h.loss_w ? ` (~${h.loss_w} W)` : ""} overnight`);
+  if (h.used_kwh_today !== undefined) parts.push(`${h.used_kwh_today.toFixed(1)} kWh of hot water used`);
+  const alerts = (h.alerts || []).map((a) => `<div class="tile-meta disagree">⚠ ${esc(a)}</div>`).join("");
+  return (parts.length ? `<div class="tile-meta">${parts.join(" · ")}</div>` : "") + alerts;
 }
 
 function carTile(car, ts) {

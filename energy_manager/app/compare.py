@@ -67,6 +67,7 @@ class OldRulesEngine(Engine):
     def __init__(self, ha, live_settings, tariff_getter, forecaster, data_dir: str):
         self._old = OldRulesSettings(live_settings)
         super().__init__(ha, self._old, tariff_getter, forecaster, os.path.join(data_dir, "old_rules"))
+        self.send_alerts = False
 
     async def tick(self) -> dict[str, Any]:
         frozen = self._old.data

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+The hot water's daily minimum is now "hot by the deadline", read from the element meter and the probe on top of the tank.
+
+- **Hot by the deadline (`min_mode: hot`):** the tank counts as hot for the day once the thermostat cuts out today (relay on, element idle) and nothing since says it has been used: the element drawing again, or the top of the tank 3 °C under where it was when it cut out. Each run ends at the thermostat, not after a set time. The grid backup starts in time for a typical reheat before 15:00 (less what it has heated today); the noon check and the catch-up work the same way.
+- **Off-peak pre-heat at least 80% (poor-solar days):** at midnight it checks the day's solar forecast. If it won't cover a typical reheat, it heats at least 80% of one at off-peak (more if solar covers less), starting as late as it can to finish at 06:00, and stops early if the thermostat cuts out. Solar does the rest; the deadline check tops up at peak only if the tank isn't hot. A typical reheat is the median of the element's daily kWh over the last week (the daily minimum's hours until there are 3 days).
+- **Alerts** (to `site.notify_service`, and `sensor.energy_manager_alerts`): relay on with no draw and the tank under 45 °C (element, over-temperature cut-out or contactor), element drawing with the relay off (contactor stuck), top over 75 °C, not heated to the thermostat for 7 days (Legionella), meter or probe offline for 10 min. Each repeats at most every 12 h and clears itself.
+- **Heat loss and use:** overnight (21:00–05:00, relay off) the longest stretch without a draw gives the tank's cooling in °C/h; with the tank size set, that's watts of standing loss and today's hot water use (element energy less loss). On the tile and the hot water sensor.
+- **One-off change on this install:** hot mode on, pre-heat window 00:00–06:00 for up to 4 h, alerts to Ben's phone.
+
 ## 0.11.0
 
 The hot water now has its own meter (Shelly EM Gen4 at the tank, 23 Dec), and Energy Manager takes over from the old automations.

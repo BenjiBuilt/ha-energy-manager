@@ -110,6 +110,10 @@ class AppState:
                              "old_rules_export_kwh": round(t.virtual_export_wh / 1000, 2),
                              **{f"{k}_h_new": round(v / 3600, 2) for k, v in t.load_actual_s.items()},
                              **{f"{k}_h_old_rules": round(v / 3600, 2) for k, v in t.load_virtual_s.items()}})
+        alerts = [a for load in status["loads"] for a in (load.get("hot") or {}).get("alerts", [])]
+        await self._pub("sensor.energy_manager_alerts", len(alerts),
+                        {**base, "friendly_name": "Energy Manager alerts", "icon": "mdi:alert-circle-outline",
+                         "alerts": alerts})
         for load in status["loads"]:
             await self._pub(f"sensor.energy_manager_{load['id']}",
                             load["status"],
@@ -122,7 +126,16 @@ class AppState:
                              **({"power_w": round(load["power_w"] or 0), "kwh_today": load["kwh_today"],
                                  "grid_kwh_today": load["grid_kwh_today"]} if load.get("measured") else {}),
                              **({"temperature_c": load["temp_c"]} if load.get("temp_c") is not None else {}),
-                             **({"tank_hot": load["heating"] is False} if load.get("measured") else {})})
+                             **({"tank_hot": load["heating"] is False} if load.get("measured") else {}),
+                             **({"hot_today": load["hot"]["met"], "last_cutout": load["hot"]["last_cutout"],
+                                 "used_since_hot": load["hot"]["used_since"],
+                                 "heating_h_today": load["hot"]["heat_h_today"],
+                                 "reheat_kwh_typical": load["hot"]["refill_kwh"],
+                                 "loss_c_per_h": load["hot"]["loss_c_h"],
+                                 **({"loss_w": load["hot"]["loss_w"],
+                                     "hot_water_used_kwh_today": load["hot"]["used_kwh_today"]}
+                                    if "loss_w" in load["hot"] else {}),
+                                 "alerts": load["hot"]["alerts"]} if load.get("hot") else {})})
         car = status["car"]
         await self._pub("sensor.energy_manager_car", car["status"],
                         {**base, "friendly_name": "Energy Manager car", "icon": "mdi:car-electric",

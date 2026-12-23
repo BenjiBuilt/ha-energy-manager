@@ -24,6 +24,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import car as car_mod
+from . import hotwater as hw
 from . import tesla_ctl
 from .ha import HAClient, parse_ts
 from .tariff import Tariff
@@ -81,6 +82,18 @@ class LoadState:
     topup_since: str | None = None
     topup_tick: str | None = None
     idle_since: str | None = None     # measured draw below METER_IDLE_W with the relay on, since
+    # Hot water with a meter (see hotwater.py)
+    last_cutout: str | None = None    # the thermostat last cut out (tank hot)
+    cutout_temp: float | None = None  # top of the tank then
+    demand_since: bool = False        # used since that cut-out: needs heat again
+    heat_s_today: float = 0.0         # time the element really drew today
+    meter_seen: str | None = None
+    temp_seen: str | None = None
+    hot_watch_since: str | None = None
+    night_seg: dict | None = None     # overnight cooling, current quiet stretch
+    night_best: dict | None = None
+    alerts_sent: dict = field(default_factory=dict)
+    active_alerts: dict = field(default_factory=dict)
     last_known_on: bool | None = None    # the switch's last real report
     unavailable_since: str | None = None  # the switch has stopped reporting (Zigbee dropout)
     reason: str = "Starting up"
@@ -131,6 +144,7 @@ class DaySummary:
     load_grid_kwh: dict[str, float] = field(default_factory=dict)
     load_grid_cost_c: dict[str, float] = field(default_factory=dict)
     load_lost_export_c: dict[str, float] = field(default_factory=dict)
+    load_extra: dict[str, dict] = field(default_factory=dict)  # hot water: cut-outs, loss, temps
 
 
 class Engine:
@@ -151,6 +165,8 @@ class Engine:
         self.samples: deque[tuple[datetime, float]] = deque()  # (time, base spare)
         self.grid_samples: deque[tuple[datetime, float]] = deque()
         self.log: deque[dict] = deque(maxlen=3000)
+        self._alerts_out: list[tuple[str, str]] = []
+        self.send_alerts = True  # the old-rules comparison engine turns this off
         self.last_tick: datetime | None = None
         self.snapshot: dict[str, Any] = {}
         self.stale = False
@@ -314,6 +330,21 @@ class Engine:
             return 0.0
         return float(cfg.get("rated_power_w", 0))
 
+    def queue_alert(self, title: str, message: str) -> None:
+        self._alerts_out.append((title, message))
+
+    async def _send_alerts(self) -> None:
+        queue, self._alerts_out = self._alerts_out, []
+        target = self.settings.data["site"].get("notify_service")
+        if not queue or not target or not self.send_alerts or "." not in target:
+            return
+        domain, service = target.split(".", 1)
+        for title, message in queue:
+            try:
+                await self.ha.call_service(domain, service, data={"title": title, "message": message})
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Couldn't send the alert through %s", target)
+
     def _measured_w(self, cfg: dict) -> float | None:
         """The load's own power sensor, if it has one and it's reporting. Absolute value, so a
         CT clamped the wrong way round still reads right."""
@@ -369,6 +400,10 @@ class Engine:
                 st.virtual_changed = now.isoformat()
             managed_actual += self._load_power(cfg, st, bool(actual))
         self._check_thermostat(now, cfgs, grid, prev_grid)
+        for cfg in cfgs:
+            if cfg.get("infer_thermostat") and cfg.get("power_sensor"):
+                hw.watch(self, now, cfg, self.loads[cfg["id"]], dt_s)
+        await self._send_alerts()
 
         car_cfg = self.settings.data["car"]
         car_controlled = car_cfg.get("enabled") and car_cfg.get("control") != "none"
@@ -471,10 +506,24 @@ class Engine:
             st.preheat_day, st.preheat_s, st.preheat_done, st.preheat_tick = today, 0.0, False, None
             short_h = self._preheat_short_h(cfg)
             max_h = float(cfg.get("preheat_max_h", 1.5))
+            hot = hw.hot_mode(cfg) and self._measured_w(cfg) is not None
+            if hot and short_h is not None and short_h >= 0.25:
+                # Solar won't get it hot: buy at least preheat_fraction of a typical reheat at
+                # off-peak (the thermostat stops it sooner if the tank fills), solar does the rest
+                need = hw.refill_h(self, cfg)
+                frac = float(cfg.get("preheat_fraction", 0.8))
+                short_h = max(short_h, frac * need)
             st.preheat_target_s = round(min(short_h or 0.0, max_h) * 3600)
             price = self.tariff.import_c(now)
             if short_h is None:
                 self.record(now, cfg["id"], "preheat", "No pre-heat: no forecast plan yet", None)
+            elif hot and st.preheat_target_s >= 600 and self._offpeak_now(now):
+                kwh, basis = hw.refill_kwh(self, cfg)
+                self.record(now, cfg["id"], "preheat",
+                            f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c, finishing "
+                            f"at {cfg.get('preheat_end', '06:00')}: today's solar forecast won't get the tank "
+                            f"hot (a reheat is about {kwh:g} kWh, {basis}). Stops early if the thermostat "
+                            "cuts out", True)
             elif st.preheat_target_s >= 600 and self._offpeak_now(now):
                 self.record(now, cfg["id"], "preheat",
                             f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c: today's "
@@ -602,6 +651,8 @@ class Engine:
         need_h = float(cfg.get("daily_min_h") or 0)
         if need_h <= 0:
             return False, "", None
+        if hw.hot_mode(cfg) and self._measured_w(cfg) is not None:
+            return self._guarantee_hot(now, cfg, st)
         runtime_s = st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s
         remaining_s = need_h * 3600 - runtime_s
         if remaining_s <= 0:
@@ -637,6 +688,45 @@ class Engine:
                 if st.guarantee_latched:
                     return True, (f"Noon check: {done} of {need_h:g} h done and "
                                   "not enough solar expected, running now"), latest_start
+        return False, "", latest_start
+
+    def _guarantee_hot(self, now: datetime, cfg: dict, st: LoadState) -> tuple[bool, str, datetime | None]:
+        """Daily minimum as "hot by the deadline": the thermostat has cut out today and nothing
+        since says it has been used. Whatever it takes; the thermostat ends each run."""
+        if hw.hot_met(self, now, st):
+            st.guarantee_latched = False
+            return False, "", None
+        today = now.date().isoformat()
+        if cfg.get("allow_offpeak_preheat") and st.preheat_done and st.preheat_day == today:
+            check = self._deadline_check(now, cfg, st)
+            return (True, check, None) if check else (False, "", None)
+        deadline_txt = cfg.get("deadline", "15:00")
+        deadline = _hhmm(now.date(), deadline_txt, self.tz)
+        # Leave time for what it usually takes to reheat, less what it has heated today
+        remaining_s = max(hw.refill_h(self, cfg) * 3600 - st.heat_s_today, 900)
+        latest_start = deadline - timedelta(seconds=remaining_s)
+        used = " (used since it was last hot)" if st.demand_since else ""
+        if now >= deadline:
+            return True, (f"Catching up: not hot yet{used} and the {deadline_txt} deadline has passed. "
+                          "Heating until the thermostat cuts out"), latest_start
+        if now >= latest_start:
+            return True, (f"Guarantee: not hot yet{used}, heating so it's hot by {deadline_txt}. "
+                          "The thermostat ends it"), latest_start
+        noon = cfg.get("noon_check") or {}
+        if noon.get("enabled"):
+            check_at = _hhmm(now.date(), noon.get("time", "12:00"), self.tz)
+            if now >= check_at:
+                if not st.guarantee_latched:
+                    remaining_fc = self.forecaster.summary()["remaining_today"]["total"] \
+                        if self.forecaster.last_fetch else None
+                    behind = st.heat_s_today / 3600 < float(noon.get("progress_h", 1.5))
+                    poor = remaining_fc is not None and \
+                        remaining_fc < float(noon.get("forecast_remaining_kwh", 15))
+                    if behind or poor:
+                        st.guarantee_latched = True
+                if st.guarantee_latched:
+                    return True, (f"Noon check: not hot yet{used} and not enough solar expected, "
+                                  "heating until the thermostat cuts out"), latest_start
         return False, "", latest_start
 
     def _decide(self, now: datetime, cfgs: list[dict], base: float | None,
@@ -872,6 +962,7 @@ class Engine:
             if st.heating is False:
                 self.record(now, cfg["id"], "heating",
                             f"Element drawing again ({measured:.0f} W): the thermostat has closed", True)
+            hw.on_draw(self, now, cfg, st, f"Element drawing ({measured:.0f} W): the tank needs heat")
             st.heating, st.tank_full_until, st.idle_since = True, None, None
         elif measured < METER_IDLE_W:
             if not st.idle_since:
@@ -882,6 +973,9 @@ class Engine:
                     self.record(now, cfg["id"], "tank_full",
                                 f"Relay on but the element draws {measured:.0f} W: the thermostat "
                                 "is open, tank is hot", True)
+                    hw.on_cutout(self, now, cfg, st)
+                elif not st.last_cutout or st.dt("last_cutout").date() != now.date():
+                    hw.on_cutout(self, now, cfg, st)  # still idle into a new day: still hot
                 st.heating = False
                 # Stays marked hot while the relay is on and idle, and for a while after
                 st.tank_full_until = (now + TANK_FULL_HOLD).isoformat()
@@ -1373,7 +1467,11 @@ class Engine:
             for cfg in self.settings.data["loads"]:
                 need = float(cfg.get("daily_min_h") or 0) * 3600
                 st = self.loads.get(cfg["id"])
-                if st:
+                if st and hw.hot_mode(cfg) and cfg.get("power_sensor"):
+                    ex = self.today.load_extra.get(cfg["id"], {})
+                    met = bool(ex.get("hot_at_deadline", ex.get("cutouts")))
+                    self.today.met_actual[cfg["id"]] = self.today.met_virtual[cfg["id"]] = met
+                elif st:
                     self.today.met_actual[cfg["id"]] = st.runtime_actual_s >= need
                     self.today.met_virtual[cfg["id"]] = st.runtime_virtual_s >= need
             self.days.append(asdict(self.today))
@@ -1382,6 +1480,7 @@ class Engine:
             st.runtime_actual_s = 0.0
             st.runtime_virtual_s = 0.0
             st.guarantee_latched = False
+            st.heat_s_today = 0.0
         self.save_state()
 
     # ------------------------------------------------------------- commands
@@ -1406,6 +1505,21 @@ class Engine:
             label = {"auto": "Auto", "on": "On", "off": "Off"}.get(mode, mode)
         self.settings.save()
         self.record(now, load_id, "mode", f"Mode set to {label}", st.actual_on, user)
+
+    def _hot_status(self, now: datetime, cfg: dict, st: LoadState) -> dict[str, Any]:
+        if not (cfg.get("infer_thermostat") and cfg.get("power_sensor")):
+            return {}
+        kwh, basis = hw.refill_kwh(self, cfg)
+        return {"hot": {
+            "mode": cfg.get("min_mode", "hours"),
+            "met": hw.hot_met(self, now, st),
+            "last_cutout": st.last_cutout, "cutout_c": st.cutout_temp, "used_since": st.demand_since,
+            "heat_h_today": round(st.heat_s_today / 3600, 2),
+            "refill_kwh": kwh, "refill_basis": basis,
+            "alerts": list(st.active_alerts.values()),
+            "today": (self.today.load_extra.get(cfg["id"], {}) if self.today else {}),
+            **hw.loss_summary(self, cfg),
+        }}
 
     def status(self) -> dict[str, Any]:
         loads = []
@@ -1436,6 +1550,7 @@ class Engine:
                 "preheat": {"day": st.preheat_day, "target_h": round(st.preheat_target_s / 3600, 2),
                             "done_h": round(st.preheat_s / 3600, 2), "done": st.preheat_done},
                 "check": {"day": st.topup_day, "heated_h": round(st.topup_s / 3600, 2), "done": st.topup_done},
+                **self._hot_status(self.now(), cfg, st),
                 "rated_power_w": cfg.get("rated_power_w"),
                 "heating": st.heating, "tank_full_until": st.tank_full_until,
             })

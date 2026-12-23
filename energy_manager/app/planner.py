@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import car as car_mod
+from . import hotwater as hw
 from .engine import _hhmm
 
 _LOGGER = logging.getLogger(__name__)
@@ -147,7 +148,13 @@ class Planner:
             return []
         st = self.engine.loads.get(cfg["id"])
         runtime_h = 0.0
-        if st:
+        hot = hw.hot_mode(cfg) and cfg.get("power_sensor")
+        if hot:
+            # "Hot by the deadline": plan a typical reheat, less what it has heated today
+            need_h = round(hw.refill_h(self.engine, cfg), 2)
+            if st:
+                runtime_h = need_h if hw.hot_met(self.engine, now, st) else min(st.heat_s_today / 3600, need_h)
+        elif st:
             runtime_h = (st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s) / 3600
         power = float(cfg.get("rated_power_w", 0))
         # Hourly-average spare the engine needs to start the load, and to keep it running

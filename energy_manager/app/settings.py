@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
         "house_power": "sensor.house_load_total",
         "import_limit_w": 300,
         "stale_after_s": 60,
+        "notify_service": None,  # e.g. notify.mobile_app_<phone>: hot water alerts
         "cycle_s": 10,
         "export_limit_w": 6000,
     },
@@ -108,6 +109,14 @@ DEFAULTS: dict[str, Any] = {
             # goes on and the element only draws if hot water has been used since. It then heats
             # until the thermostat opens, for up to this long at peak (0 = no check)
             "peak_topup_max_h": 1.0,
+            # With the element meter: "hot" = the daily minimum is the tank hot by the deadline
+            # (thermostat cut out today, not used since); "hours" = daily_min_h of run time
+            "min_mode": "hours",
+            "preheat_fraction": 0.8,   # on a poor-solar day, pre-heat at least this much of a reheat
+            "tank_litres": None,       # turns the overnight cooling into watts of heat loss
+            "temp_drop_c": 3,          # top of tank this far under its last hot reading = used
+            "cold_c": 45,              # alert: relay on, no draw and the top below this
+            "max_c": 75,               # alert: top above this
             "infer_thermostat": True,
         },
         {
@@ -279,6 +288,18 @@ class Settings:
                            "preheat_end": "06:00", "preheat_max_h": 3.0, "peak_topup_max_h": 1.0})
             self.data["shadow_mode"] = False
             done.append("0.11-hot-water-meter")
+            self._dirty = True
+        if "0.12-hot-tank" not in done:
+            # Daily minimum = hot by the deadline; pre-heat 80% of a reheat on poor days, decided
+            # at midnight; alerts to Ben's phone (23 Dec 2026)
+            hw = self.load_cfg("hot_water")
+            if hw is not None and hw.get("power_sensor"):
+                hw.update({"min_mode": "hot", "preheat_start": "00:00", "preheat_end": "06:00",
+                           "preheat_max_h": 4.0, "preheat_fraction": 0.8})
+            self.data["site"].setdefault("notify_service", "notify.mobile_app_bens_s25u")
+            if not self.data["site"].get("notify_service"):
+                self.data["site"]["notify_service"] = "notify.mobile_app_bens_s25u"
+            done.append("0.12-hot-tank")
             self._dirty = True
 
     def save(self) -> None:

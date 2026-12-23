@@ -20,6 +20,7 @@ const SITE = [
   ["house_power", "Home consumption power", "entity:sensor", "Used to learn your typical load for the plan"],
   ["import_limit_w", "Allowed import before shedding (W)", "num", "Loads are stopped, lowest priority first, when importing more than this"],
   ["stale_after_s", "Treat grid data as stale after (s)", "num", "No new starts while the meter is silent"],
+  ["notify_service", "Send alerts to", "text", "A notify action, e.g. notify.mobile_app_bens_s25u. Hot water faults, over-temperature, not hot for a week, sensors offline"],
   ["cycle_s", "Decision interval (s)", "num"],
 ];
 
@@ -41,7 +42,8 @@ const LOAD = [
   ["min_off_s", "Minimum off time (s)", "num"],
   ["allowed_start", "Allowed from", "time"],
   ["allowed_end", "Allowed until", "time", "Always off outside these hours"],
-  ["daily_min_h", "Daily minimum run (h)", "num", "0 = no guarantee"],
+  ["min_mode", "Daily minimum is", "select:hours|hot", "“hot” (needs the power sensor): the tank must be hot by the deadline, meaning the thermostat cut out today and it hasn't been used since. “hours”: run time"],
+  ["daily_min_h", "Daily minimum run (h)", "num", "0 = no guarantee. In “hot” mode only a fallback for the reheat estimate"],
   ["deadline", "Minimum done by", "time", "If solar won't make it, the grid tops it up as late as possible"],
   ["noon_check.enabled", "Noon check", "bool"],
   ["noon_check.time", "Noon check time", "time"],
@@ -53,6 +55,11 @@ const LOAD = [
   ["preheat_start", "Pre-heat from", "time"],
   ["preheat_end", "Pre-heat until", "time", "The end of off-peak. It starts as late as it can and finishes here"],
   ["preheat_max_h", "Pre-heat for at most (h)", "num", "It also stops when the tank is hot"],
+  ["preheat_fraction", "Pre-heat at least this much of a reheat", "num", "“hot” mode: when the forecast won't get the tank hot, buy at least this share (0.8 = 80%) of a typical reheat at off-peak; solar does the rest"],
+  ["tank_litres", "Tank size (litres)", "num", "Turns the overnight cooling into watts of heat loss and today's hot water use"],
+  ["temp_drop_c", "Counts as used when the top drops (°C)", "num", "Below its reading when the thermostat last cut out"],
+  ["cold_c", "Alert: relay on, no draw and tank below (°C)", "num"],
+  ["max_c", "Alert: tank above (°C)", "num"],
   ["peak_topup_max_h", "Deadline check on pre-heat days, at most (h)", "num", "Needs a power sensor. At the deadline it switches on: if the thermostat is open nothing is bought; if hot water was used it heats at peak until the tank is hot, for up to this long. 0 = off"],
 ];
 

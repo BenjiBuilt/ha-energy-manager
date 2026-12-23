@@ -23,6 +23,7 @@ GRID = "sensor.smart_meter_63a_1_real_power"
 HWS = "switch.shellypro1_hotwatersystem"
 POOL = "switch.pool_pump_controller"
 METER = "sensor.hot_water_element_power"
+TEMP = "sensor.hot_water_tank_temperature"
 
 
 class FakeHA(HAClient):
@@ -76,6 +77,7 @@ class House:
         self.elevation = 40.0
         self.hws_draws = True
         self.meter = meter
+        self.temp_c = None  # top-of-tank probe; None = not fitted
         if meter:
             self.settings.data["loads"][0]["power_sensor"] = METER
         self.ha.put(HWS, "off")
@@ -93,6 +95,9 @@ class House:
         self.ha.put("sun.sun", "above_horizon", elevation=self.elevation)
         if self.meter:  # CT clamped backwards, as it first was
             self.ha.put(METER, -3600 if hws and self.hws_draws else -2, unit_of_measurement="W")
+        if self.temp_c is not None:
+            self.settings.data["loads"][0]["temp_sensor"] = TEMP
+            self.ha.put(TEMP, self.temp_c, unit_of_measurement="°C")
 
     async def run(self, seconds, step=10):
         for _ in range(int(seconds // step)):

@@ -130,7 +130,8 @@ async def test_old_rules_simulated_alongside(tmp_path):
     assert h.settings.data["loads"][0]["start_spare_w"] == 3700  # live settings untouched
 
 
-def test_migration_wires_the_meter_once(tmp_path):
+@pytest.mark.asyncio(loop_scope="function")
+async def test_migration_wires_the_meter_once(tmp_path):
     import json
     import os
     from app.settings import Settings
@@ -140,7 +141,10 @@ def test_migration_wires_the_meter_once(tmp_path):
     s = Settings(path)
     hw = s.load_cfg("hot_water")
     assert hw["power_sensor"].endswith("hotwater_element_power") and hw["temp_sensor"].endswith("temperature")
-    assert hw["allow_offpeak_preheat"] and hw["preheat_start"] == "03:00" and hw["start_spare_w"] == 3700
+    assert hw["allow_offpeak_preheat"] and hw["start_spare_w"] == 3700
+    # 0.12 on top: hot by the deadline, pre-heat decided at midnight, alerts to Ben's phone
+    assert hw["min_mode"] == "hot" and hw["preheat_start"] == "00:00" and hw["preheat_max_h"] == 4.0
+    assert s.data["site"]["notify_service"] == "notify.mobile_app_bens_s25u"
     assert s.shadow is False
     s.update({"shadow_mode": True})  # a later choice sticks
     assert Settings(path).shadow is True
