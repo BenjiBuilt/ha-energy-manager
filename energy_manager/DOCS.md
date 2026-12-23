@@ -22,7 +22,9 @@ Every 10 seconds the app works out *spare solar for managed loads*: what's being
 1. Applies manual modes: **On**, **Off** and **Boost** (on for a set time, then back to Auto).
 2. Keeps each load inside its allowed hours.
 3. Applies the **guarantee**: if a load won't reach its daily minimum by its deadline, it runs from the grid as late as possible. The hot water also has a **noon check**: if it's behind and not enough solar is forecast for the afternoon, it starts at noon.
-   - **Off-peak pre-heat** (hot water, if turned on): at 04:30 the app looks at today's plan. If the forecast leaves the daily minimum short of solar, it heats until the end of off-peak (06:00), for up to 1.5 h, and stops early if the tank goes hot. On a day that was pre-heated, the noon check and the deadline run are skipped, so nothing is bought at peak for the hot water. Spare solar still tops it up during the day. If the morning looked fine and no pre-heat ran, the normal guarantee is still the backstop.
+   - **Off-peak pre-heat** (hot water, if turned on): at the start of its window (03:00 here) the app looks at today's plan. If the forecast leaves the daily minimum short of solar, it heats in off-peak, starting as late as it can so it finishes at 06:00, for up to the shortfall (at most 3 h here). With the element meter it stops as soon as the thermostat opens. On a day that was pre-heated, the noon check is skipped and nothing is bought at peak, except:
+   - **Deadline check** (needs the element meter): at the deadline the relay goes on. If the thermostat is open (tank hot), nothing is drawn and the check is over. If hot water has been used since the morning, the element draws and it heats at peak until the thermostat opens, for up to 1 h. If the thermostat opened in the last 2 h anyway (solar topped it up), there is no check.
+   - If the morning looked fine and no pre-heat ran, the normal guarantee is still the backstop.
    - Why: on a plan with cheap off-peak (8c), heating from the grid at peak (about 30c) is the expensive part. Solar heating only beats the 8c overnight rate when at least ~3 kW of the 3.7 kW element comes from the sun.
 4. Hands spare solar to loads by priority. A load starts when spare solar is above its start threshold, both now and on the 2-minute average, for its hold time, and the sun is high enough.
 5. Sheds loads, lowest priority first, when the house would import more than the limit for the stop hold time. Minimum on and off times stop short cycling.
@@ -33,7 +35,9 @@ If a load's switch stops reporting (a Zigbee dropout), it counts as its last kno
 
 ### Hot water without a meter
 
-The element has no power meter yet. When the relay turns on and the grid barely moves, or the grid drops by 3 kW with the relay still on, the app concludes the thermostat has opened (tank hot) and stops counting the element's 3.7 kW against spare solar. When a power sensor is fitted, add it in Settings → Loads and the app uses it instead.
+The element is metered by a Shelly EM Gen4 at the tank (CT on the element, DS18B20 on the outlet pipe). With the relay on, under 300 W for 20 s means the thermostat is open (tank hot): the element's power isn't counted against spare solar, so the pool and car get it, and the relay can stay on so the element picks up again by itself when hot water is used. The meter also gives the real kWh into the tank each day and how much of it came from the grid. The reading is taken as an absolute value, so the CT's direction doesn't matter. Without a meter the app falls back to reading the step in the grid meter. The temperature is shown and logged only: on the outlet pipe it reads the pipe, which cools between draws, not the tank.
+
+**Comparison with the old automations (temporary).** While live, the old hot water and pool rules run alongside as a simulation that never switches anything. The Compare page shows, day by day, run times, grid import and export and cost for what Energy Manager really did against what the old rules would have done, and `sensor.energy_manager_vs_old_rules` has today's difference. Turn it off with `compare_old` when it has served its purpose.
 
 ## Car charging
 

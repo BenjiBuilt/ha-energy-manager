@@ -11,6 +11,7 @@ from datetime import datetime
 from aiohttp import web
 
 from . import __version__
+from .compare import OldRulesEngine
 from .engine import Engine
 from .forecast import Forecaster
 from .ha import HAClient
@@ -37,6 +38,8 @@ class AppState:
         self.engine = Engine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.planner = Planner(self.ha, self.settings, self.tariff, self.forecaster, self.engine)
         self.engine.planner = self.planner  # the off-peak pre-heat reads today's plan
+        # Temporary: the old automations' rules, simulated alongside while the app is live
+        self.old_rules = OldRulesEngine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
         self.whatif = WhatIf(self.ha, self.settings, self.tariff)
         self._lock = asyncio.Lock()
@@ -55,9 +58,18 @@ class AppState:
         if self.ha.connected.is_set():
             await self.ha.refresh_states()
 
+    @property
+    def comparing(self) -> bool:
+        return bool(self.settings.data.get("compare_old")) and not self.settings.shadow
+
     async def cycle(self) -> None:
         async with self._lock:
             await self.engine.tick()
+            if self.comparing:
+                try:
+                    await self.old_rules.tick()
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Old-rules comparison failed")
             await self.publish()
 
     # ------------------------------------------------------------- publishing
@@ -85,6 +97,19 @@ class AppState:
                         "shadow" if self.settings.shadow else "live",
                         {**base, "friendly_name": "Energy Manager mode", "icon": "mdi:robot",
                          "stale": snap.get("stale")})
+        if self.comparing and self.old_rules.today:
+            t = self.old_rules.today
+            await self._pub("sensor.energy_manager_vs_old_rules",
+                            round((t.virtual_cost_c - t.actual_cost_c) / 100, 2),
+                            {**base, "unit_of_measurement": "$", "friendly_name":
+                             "Energy Manager saving vs old automations today", "icon": "mdi:scale-balance",
+                             "new_cost_c": round(t.actual_cost_c, 1), "old_rules_cost_c": round(t.virtual_cost_c, 1),
+                             "new_import_kwh": round(t.actual_import_wh / 1000, 2),
+                             "old_rules_import_kwh": round(t.virtual_import_wh / 1000, 2),
+                             "new_export_kwh": round(t.actual_export_wh / 1000, 2),
+                             "old_rules_export_kwh": round(t.virtual_export_wh / 1000, 2),
+                             **{f"{k}_h_new": round(v / 3600, 2) for k, v in t.load_actual_s.items()},
+                             **{f"{k}_h_old_rules": round(v / 3600, 2) for k, v in t.load_virtual_s.items()}})
         for load in status["loads"]:
             await self._pub(f"sensor.energy_manager_{load['id']}",
                             load["status"],
@@ -93,7 +118,11 @@ class AppState:
                              "decision": "on" if load["decision_on"] else "off",
                              "reason": load["reason"], "mode": load["mode"],
                              "runtime_today_h": load["runtime_h"],
-                             "daily_min_h": load["daily_min_h"]})
+                             "daily_min_h": load["daily_min_h"],
+                             **({"power_w": round(load["power_w"] or 0), "kwh_today": load["kwh_today"],
+                                 "grid_kwh_today": load["grid_kwh_today"]} if load.get("measured") else {}),
+                             **({"temperature_c": load["temp_c"]} if load.get("temp_c") is not None else {}),
+                             **({"tank_hot": load["heating"] is False} if load.get("measured") else {})})
         car = status["car"]
         await self._pub("sensor.energy_manager_car", car["status"],
                         {**base, "friendly_name": "Energy Manager car", "icon": "mdi:car-electric",
@@ -127,6 +156,7 @@ class AppState:
     async def control_loop(self) -> None:
         await self.ha.connected.wait()
         await self.engine.seed_runtimes()
+        await self.old_rules.seed_runtimes()
         while True:
             try:
                 if self.ha.connected.is_set():
@@ -153,6 +183,7 @@ class AppState:
                 self.planner.build()
                 n += 1
                 self.engine.save_state()
+                self.old_rules.save_state()
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Forecast/plan refresh failed")
             await asyncio.sleep(900)

@@ -22,6 +22,7 @@ TZ = ZoneInfo("Australia/Brisbane")
 GRID = "sensor.smart_meter_63a_1_real_power"
 HWS = "switch.shellypro1_hotwatersystem"
 POOL = "switch.pool_pump_controller"
+METER = "sensor.hot_water_element_power"
 
 
 class FakeHA(HAClient):
@@ -59,7 +60,7 @@ class FakeHA(HAClient):
 class House:
     """Solar minus a base load, plus whatever the real switches draw."""
 
-    def __init__(self, tmp_path, shadow=True, start="2026-12-16T09:00:00"):
+    def __init__(self, tmp_path, shadow=True, start="2026-12-16T09:00:00", meter=False):
         self.ha = FakeHA()
         self.settings = Settings(os.path.join(tmp_path, "settings.json"))
         self.settings.data["shadow_mode"] = shadow
@@ -74,6 +75,9 @@ class House:
         self.base_w = 500.0
         self.elevation = 40.0
         self.hws_draws = True
+        self.meter = meter
+        if meter:
+            self.settings.data["loads"][0]["power_sensor"] = METER
         self.ha.put(HWS, "off")
         self.ha.put(POOL, "off")
         self.ha.put("sensor.pool_pump_controller_power", 0, unit_of_measurement="W")
@@ -87,6 +91,8 @@ class House:
         self.ha.put("sensor.pool_pump_controller_power", 80 if pool else 0,
                     unit_of_measurement="W")
         self.ha.put("sun.sun", "above_horizon", elevation=self.elevation)
+        if self.meter:  # CT clamped backwards, as it first was
+            self.ha.put(METER, -3600 if hws and self.hws_draws else -2, unit_of_measurement="W")
 
     async def run(self, seconds, step=10):
         for _ in range(int(seconds // step)):

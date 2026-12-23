@@ -26,8 +26,9 @@ const SITE = [
 const LOAD = [
   ["name", "Name", "text"],
   ["switch", "Switch", "entity:switch,input_boolean"],
-  ["power_sensor", "Power sensor (optional)", "entity:sensor", "Add the hot water energy monitor here when it's fitted"],
+  ["power_sensor", "Power sensor (optional)", "entity:sensor", "The load's own meter. For the hot water it also shows when the thermostat has opened (tank hot)"],
   ["energy_sensor", "Energy sensor (optional)", "entity:sensor"],
+  ["temp_sensor", "Temperature sensor (optional)", "entity:sensor", "Shown and logged only"],
   ["rated_power_w", "Power when running (W)", "num", "Used when there's no power sensor"],
   ["priority", "Priority", "num", "1 = served first. Lower priority loads are shed first"],
   ["start_spare_w", "Start when spare solar reaches (W)", "num"],
@@ -47,11 +48,12 @@ const LOAD = [
   ["noon_check.progress_h", "Run now if less than (h) done", "num"],
   ["noon_check.forecast_remaining_kwh", "…or less solar left than (kWh)", "num"],
   ["boost_minutes", "Boost length (min)", "num"],
-  ["infer_thermostat", "Detect a hot tank from the grid meter", "bool", "Only used without a power sensor"],
+  ["infer_thermostat", "Detect a hot tank (thermostat open)", "bool", "From the power sensor when there is one, otherwise from the step in the grid meter"],
   ["allow_offpeak_preheat", "Off-peak pre-heat on short days", "bool", "When today's forecast leaves the daily minimum short of solar, heat in the last off-peak hours instead of buying at peak at noon. Spare solar still tops it up; the noon and deadline runs are skipped that day"],
   ["preheat_start", "Pre-heat from", "time"],
-  ["preheat_end", "Pre-heat until", "time", "The end of off-peak"],
+  ["preheat_end", "Pre-heat until", "time", "The end of off-peak. It starts as late as it can and finishes here"],
   ["preheat_max_h", "Pre-heat for at most (h)", "num", "It also stops when the tank is hot"],
+  ["peak_topup_max_h", "Deadline check on pre-heat days, at most (h)", "num", "Needs a power sensor. At the deadline it switches on: if the thermostat is open nothing is bought; if hot water was used it heats at peak until the tank is hot, for up to this long. 0 = off"],
 ];
 
 const CAR = [

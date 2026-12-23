@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+The hot water now has its own meter (Shelly EM Gen4 at the tank, 23 Dec), and Energy Manager takes over from the old automations.
+
+- **Element meter:** the hot water's power comes from the CT on the element (read as an absolute value, so the CT direction doesn't matter). Relay on and under 300 W for 20 s = thermostat open, tank hot; a draw again = it has closed. Replaces guessing from the grid meter's step. The tile shows the real power, today's kWh and the solar share, and the tank temperature.
+- **Off-peak pre-heat on poor days, done properly:** decided at 03:00 from today's plan, it starts as late as it can and finishes at 06:00 (8c), up to the solar shortfall (at most 3 h), and stops when the thermostat opens.
+- **Deadline check on pre-heat days:** at 15:00 the relay goes on to see if the tank needs heat. Tank hot = nothing drawn, nothing bought. If hot water was used since the morning it heats at peak until the thermostat opens, for up to 1 h. Skipped if the thermostat opened in the last 2 h.
+- **Energy per load:** loads with a meter now record their kWh, grid kWh, grid cost and lost feed-in each day.
+- **Old rules vs Energy Manager (temporary):** while live, the old hot water and pool rules run alongside as a simulation. The Compare page (was Shadow report) and `sensor.energy_manager_vs_old_rules` show the difference each day. Setting: `compare_old`.
+- **One-off settings change on this install:** the EM Gen4's power and temperature sensors are added to the hot water, the pre-heat is set to 03:00–06:00 for up to 3 h, and the app goes live (the old automations were turned off first). Everything stays changeable in Settings.
+
 ## 0.10.0
 
 From the 7-day review (15–21 Dec):

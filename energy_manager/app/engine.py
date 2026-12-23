@@ -33,6 +33,9 @@ _LOGGER = logging.getLogger(__name__)
 AVG_WINDOW_S = 120
 THERMOSTAT_STEP_W = 1500   # a relay-on that moves the grid less than this drew nothing
 THERMOSTAT_DROP_W = 3000   # a sudden drop this big while on = thermostat opened
+METER_IDLE_W = 300         # measured element draw below this with the relay on = thermostat open
+METER_DRAW_W = 1500        # measured draw above this = heating
+METER_SETTLE_S = 20        # the contactor and meter need a moment after the relay closes
 TANK_FULL_HOLD = timedelta(hours=2)
 DROPOUT_HOLD = timedelta(hours=3)  # how long a silent switch counts as its last known state
 
@@ -72,6 +75,12 @@ class LoadState:
     preheat_s: float = 0.0            # how long it has pre-heated
     preheat_done: bool = False        # finished (time reached or tank hot): no grid run at peak today
     preheat_tick: str | None = None
+    topup_day: str | None = None      # pre-heat day: the deadline check of the tank was made
+    topup_s: float = 0.0              # how long that check has heated at peak
+    topup_done: bool = False
+    topup_since: str | None = None
+    topup_tick: str | None = None
+    idle_since: str | None = None     # measured draw below METER_IDLE_W with the relay on, since
     last_known_on: bool | None = None    # the switch's last real report
     unavailable_since: str | None = None  # the switch has stopped reporting (Zigbee dropout)
     reason: str = "Starting up"
@@ -117,6 +126,11 @@ class DaySummary:
     load_virtual_s: dict[str, float] = field(default_factory=dict)
     met_actual: dict[str, bool] = field(default_factory=dict)
     met_virtual: dict[str, bool] = field(default_factory=dict)
+    # Loads with a power sensor: what they really used today, and how much of it came from the grid
+    load_kwh: dict[str, float] = field(default_factory=dict)
+    load_grid_kwh: dict[str, float] = field(default_factory=dict)
+    load_grid_cost_c: dict[str, float] = field(default_factory=dict)
+    load_lost_export_c: dict[str, float] = field(default_factory=dict)
 
 
 class Engine:
@@ -290,7 +304,7 @@ class Engine:
         if not on:
             return 0.0
         if cfg.get("power_sensor") and state.actual_on and on:
-            measured = self.ha.power_w(cfg["power_sensor"])
+            measured = self._measured_w(cfg)
             if measured is not None:
                 return measured
         if state.tank_full_until and state.dt("tank_full_until") and \
@@ -299,6 +313,14 @@ class Engine:
         if state.heating is False and state.actual_on:
             return 0.0
         return float(cfg.get("rated_power_w", 0))
+
+    def _measured_w(self, cfg: dict) -> float | None:
+        """The load's own power sensor, if it has one and it's reporting. Absolute value, so a
+        CT clamped the wrong way round still reads right."""
+        if not cfg.get("power_sensor"):
+            return None
+        value = self.ha.power_w(cfg["power_sensor"])
+        return None if value is None else abs(value)
 
     def _avg(self, samples: deque, now: datetime) -> float | None:
         while samples and (now - samples[0][0]).total_seconds() > AVG_WINDOW_S:
@@ -404,6 +426,16 @@ class Engine:
                 st = self.loads[c["id"]]
                 t.load_actual_s[c["id"]] = st.runtime_actual_s
                 t.load_virtual_s[c["id"]] = st.runtime_virtual_s
+                measured = self._measured_w(c) if st.actual_on else None
+                if measured:
+                    # Whatever the house imports is put on the managed load first (conservative)
+                    grid_w = min(measured, max(grid, 0))
+                    lid = c["id"]
+                    t.load_kwh[lid] = t.load_kwh.get(lid, 0.0) + measured * hours / 1000
+                    t.load_grid_kwh[lid] = t.load_grid_kwh.get(lid, 0.0) + grid_w * hours / 1000
+                    t.load_grid_cost_c[lid] = t.load_grid_cost_c.get(lid, 0.0) + grid_w * hours / 1000 * imp_c
+                    t.load_lost_export_c[lid] = t.load_lost_export_c.get(lid, 0.0) + \
+                        (measured - grid_w) * hours / 1000 * exp_c
         else:
             virtual_grid = None
 
@@ -473,6 +505,10 @@ class Engine:
             return ""
         if not (start <= now < end):
             return ""
+        begin = end - timedelta(seconds=st.preheat_target_s)
+        if now < begin and not st.preheat_s:
+            # As late as possible, so the water is freshly hot when off-peak ends
+            return ""
         return (f"Off-peak pre-heat at {self.tariff.import_c(now):g}c: today's solar looks short, "
                 f"{_hours(st.preheat_s)} of {_hours(st.preheat_target_s)}")
 
@@ -489,6 +525,59 @@ class Engine:
                     return 0.0
                 return float(entry.get("need_h", 0)) - float(entry.get("done_h", 0)) - float(entry.get("solar_h", 0))
         return None
+
+    def _deadline_check(self, now: datetime, cfg: dict, st: LoadState) -> str:
+        """On a pre-heat day, at the deadline: switch on and let the element meter say whether the
+        tank still needs heat. A hot tank (thermostat open) costs nothing; if hot water has been
+        used since the morning, it heats until the thermostat opens, for at most peak_topup_max_h.
+
+        Returns the reason while it should run, "" otherwise."""
+        max_h = float(cfg.get("peak_topup_max_h") or 0)
+        if max_h <= 0 or self._measured_w(cfg) is None:
+            return ""
+        deadline = _hhmm(now.date(), cfg.get("deadline", "15:00"), self.tz)
+        if now < deadline:
+            return ""
+        today = now.date().isoformat()
+        if st.topup_day != today:
+            st.topup_day, st.topup_s, st.topup_done = today, 0.0, False
+            st.topup_since, st.topup_tick = now.isoformat(), None
+            full_until = st.dt("tank_full_until")
+            if full_until and full_until > now and st.heating is False:
+                st.topup_done = True
+                self.record(now, cfg["id"], "check",
+                            "Deadline check: the thermostat opened in the last 2 h, the tank is hot. "
+                            "Nothing bought at peak", st.actual_on)
+                return ""
+            self.record(now, cfg["id"], "check",
+                        "Deadline check after the off-peak pre-heat: switching on to see if the tank "
+                        "needs heat (nothing is bought if the thermostat is open)", st.actual_on)
+        if st.topup_done:
+            return ""
+        if st.topup_tick and st.actual_on and st.heating:
+            st.topup_s += min((now - datetime.fromisoformat(st.topup_tick)).total_seconds(), 60.0)
+        st.topup_tick = now.isoformat()
+        # heating is reset when the relay closes and only read again once the meter has settled,
+        # so False here is a fresh reading: the thermostat is open
+        judged = bool(st.actual_on) and st.heating is False
+        if judged or st.topup_s >= max_h * 3600:
+            st.topup_done = True
+            cost = st.topup_s / 3600 * self._measured_or_rated(cfg) / 1000 * self.tariff.import_c(now)
+            self.record(now, cfg["id"], "check",
+                        (f"Deadline check done: heated {int(st.topup_s // 60)} min at peak (about "
+                         f"{cost:.0f}c) until the thermostat opened" if st.topup_s >= 60 else
+                         "Deadline check done: the thermostat is open, the tank is hot. Nothing bought")
+                        if judged else
+                        f"Deadline check stopped at the {max_h:g} h limit", st.actual_on)
+            return ""
+        if st.heating:
+            return (f"Deadline check: hot water was used since the pre-heat, heating at peak until the "
+                    f"thermostat opens ({int(st.topup_s // 60)} of {int(max_h * 60)} min)")
+        return "Deadline check: switched on to see if the tank needs heat"
+
+    def _measured_or_rated(self, cfg: dict) -> float:
+        measured = self._measured_w(cfg)
+        return measured if measured and measured > METER_IDLE_W else float(cfg.get("rated_power_w", 0))
 
     def _window(self, now: datetime, cfg: dict) -> tuple[bool, bool, str]:
         """(may_run, may_start, reason if not)."""
@@ -520,8 +609,10 @@ class Engine:
             return False, "", None
         if cfg.get("allow_offpeak_preheat") and st.preheat_done and st.preheat_day == now.date().isoformat():
             # It was heated at off-peak this morning because the day looked short of solar:
-            # spare solar still tops it up, but nothing is bought at the peak price today.
-            return False, "", None
+            # spare solar still tops it up, and nothing is bought at the peak price today unless
+            # the deadline check finds the tank has been used since.
+            check = self._deadline_check(now, cfg, st)
+            return (True, check, None) if check else (False, "", None)
         deadline = _hhmm(now.date(), cfg.get("deadline", "17:00"), self.tz)
         latest_start = deadline - timedelta(seconds=remaining_s)
         done = _hours(runtime_s)
@@ -720,7 +811,9 @@ class Engine:
 
     def _on_actual_change(self, now: datetime, cfg: dict, st: LoadState, actual: bool,
                           prev_grid: float | None) -> None:
-        if cfg.get("infer_thermostat") and not cfg.get("power_sensor"):
+        if cfg.get("infer_thermostat") and self._measured_w(cfg) is not None:
+            st.heating, st.idle_since = None, None  # read from the meter once it has settled
+        elif cfg.get("infer_thermostat"):
             if actual:
                 st.heating = None  # decided a few seconds later from the grid step
                 st._grid_before = prev_grid  # type: ignore[attr-defined]
@@ -734,13 +827,15 @@ class Engine:
 
     def _check_thermostat(self, now: datetime, cfgs: list[dict], grid: float | None,
                           prev_grid: float | None) -> None:
-        if grid is None:
-            return
         for cfg in cfgs:
-            if not cfg.get("infer_thermostat") or cfg.get("power_sensor"):
+            if not cfg.get("infer_thermostat"):
                 continue
             st = self.loads[cfg["id"]]
-            if not st.actual_on:
+            measured = self._measured_w(cfg)
+            if measured is not None:
+                self._meter_thermostat(now, cfg, st, measured)
+                continue
+            if grid is None or not st.actual_on:
                 continue
             on_at = getattr(st, "_on_at", None)
             before = getattr(st, "_grid_before", None)
@@ -763,6 +858,35 @@ class Engine:
             elif st.heating is False and prev_grid is not None and grid - prev_grid >= THERMOSTAT_DROP_W:
                 st.heating = True
                 st.tank_full_until = None
+
+    def _meter_thermostat(self, now: datetime, cfg: dict, st: LoadState, measured: float) -> None:
+        """With the element's own meter: relay on and (almost) nothing drawn means the
+        thermostat is open and the tank is hot; a draw again means it has closed."""
+        if not st.actual_on:
+            st.idle_since = None
+            return
+        on_for = self._since(now, st.actual_changed)
+        if on_for is not None and on_for < METER_SETTLE_S:
+            return
+        if measured >= METER_DRAW_W:
+            if st.heating is False:
+                self.record(now, cfg["id"], "heating",
+                            f"Element drawing again ({measured:.0f} W): the thermostat has closed", True)
+            st.heating, st.tank_full_until, st.idle_since = True, None, None
+        elif measured < METER_IDLE_W:
+            if not st.idle_since:
+                st.idle_since = now.isoformat()
+            idle_for = self._since(now, st.idle_since) or 0
+            if idle_for >= METER_SETTLE_S:
+                if st.heating is not False:
+                    self.record(now, cfg["id"], "tank_full",
+                                f"Relay on but the element draws {measured:.0f} W: the thermostat "
+                                "is open, tank is hot", True)
+                st.heating = False
+                # Stays marked hot while the relay is on and idle, and for a while after
+                st.tank_full_until = (now + TANK_FULL_HOLD).isoformat()
+        else:
+            st.idle_since = None
 
     # -------------------------------------------------------------------- car
     def _read_car(self, cfg: dict) -> None:
@@ -1303,8 +1427,15 @@ class Engine:
                 "runtime_virtual_h": round(st.runtime_virtual_s / 3600, 2),
                 "daily_min_h": need, "deadline": cfg.get("deadline"),
                 "latest_start": latest.isoformat() if latest else None,
-                "power_w": self.ha.power_w(cfg.get("power_sensor"))
-                if cfg.get("power_sensor") else (cfg.get("rated_power_w") if st.actual_on and st.heating is not False else 0),
+                "power_w": self._measured_w(cfg)
+                if self._measured_w(cfg) is not None else (cfg.get("rated_power_w") if st.actual_on and st.heating is not False else 0),
+                "measured": self._measured_w(cfg) is not None,
+                "temp_c": self.ha.number(cfg.get("temp_sensor")) if cfg.get("temp_sensor") else None,
+                "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),
+                "grid_kwh_today": round((self.today.load_grid_kwh if self.today else {}).get(cfg["id"], 0.0), 2),
+                "preheat": {"day": st.preheat_day, "target_h": round(st.preheat_target_s / 3600, 2),
+                            "done_h": round(st.preheat_s / 3600, 2), "done": st.preheat_done},
+                "check": {"day": st.topup_day, "heated_h": round(st.topup_s / 3600, 2), "done": st.topup_done},
                 "rated_power_w": cfg.get("rated_power_w"),
                 "heating": st.heating, "tank_full_until": st.tank_full_until,
             })

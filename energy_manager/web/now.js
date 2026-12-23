@@ -236,7 +236,7 @@ function loadTile(l, shadow) {
     <div class="tile-head">
       <span class="tile-ico ${drawing ? "on" : ""}">${EM.iconFor(l.icon)}</span>
       <div class="tile-title"><div class="tile-name">${esc(l.name)}</div>
-        <div class="tile-state">${l.actual_on === null ? "Switch unavailable" : on ? (hot ? "On · tank is hot" : `On · ${fmtW(l.power_w ?? l.rated_power_w, 1)}`) : "Off"}</div></div>
+        <div class="tile-state">${l.actual_on === null ? "Switch unavailable" : on ? (hot ? "On · tank is hot" : `On · ${fmtW(l.power_w ?? l.rated_power_w, 1)}`) : "Off"}${l.temp_c !== null && l.temp_c !== undefined ? ` · ${l.temp_c.toFixed(0)}°C` : ""}</div></div>
       <span class="chip ${statusTone}">${statusText}</span>
     </div>
     <div class="tile-body">
@@ -244,6 +244,7 @@ function loadTile(l, shadow) {
       <div class="tile-text">
         <div class="tile-reason">${esc(l.reason)}</div>
         ${need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
+        ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
         ${shadow ? `<div class="tile-meta"><span class="key-dot" style="background:var(--home)"></span>Ran ${fmtH(l.runtime_actual_h)} <span class="key-dot" style="background:var(--shadow-tint)"></span>App ${fmtH(l.runtime_virtual_h)} · ${l.agree ? '<span class="agree">agrees now</span>' : `<span class="disagree">app says ${l.decision_on ? "on" : "off"}</span>`}</div>` : ""}
       </div>
     </div>

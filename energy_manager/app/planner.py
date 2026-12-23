@@ -279,9 +279,10 @@ class Planner:
         if budget < 1 / 6:
             return hours_left
         power = float(cfg.get("rated_power_w", 0))
+        begin = max(w_start, w_end - timedelta(hours=budget))  # as late as possible, like the engine
         for s in slots:
             t = datetime.fromisoformat(s["t"])
-            lo, hi = max(t, w_start, now), min(t + timedelta(hours=1), w_end)
+            lo, hi = max(t, begin, now), min(t + timedelta(hours=1), w_end)
             cap = (hi - lo).total_seconds() / 3600
             if cap <= 0.01 or budget <= 0.01:
                 continue

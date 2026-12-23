@@ -78,6 +78,8 @@ DEFAULTS: dict[str, Any] = {
             "switch": "switch.shellypro1_hotwatersystem",
             "power_sensor": None,
             "energy_sensor": None,
+            # Tank (or outlet pipe) temperature: shown and logged, not used to decide
+            "temp_sensor": None,
             "rated_power_w": 3700,
             "priority": 1,
             "mode": "auto",
@@ -102,6 +104,10 @@ DEFAULTS: dict[str, Any] = {
             "preheat_start": "04:30",
             "preheat_end": "06:00",
             "preheat_max_h": 1.5,
+            # On a pre-heat day, check the tank at the deadline: with a power sensor, the relay
+            # goes on and the element only draws if hot water has been used since. It then heats
+            # until the thermostat opens, for up to this long at peak (0 = no check)
+            "peak_topup_max_h": 1.0,
             "infer_thermostat": True,
         },
         {
@@ -129,6 +135,8 @@ DEFAULTS: dict[str, Any] = {
             "min_sun_elevation": None,
             "noon_check": {"enabled": False},
             "allow_offpeak_preheat": False,
+            "temp_sensor": None,
+            "peak_topup_max_h": 0,
             "infer_thermostat": False,
         },
     ],
@@ -189,6 +197,9 @@ DEFAULTS: dict[str, Any] = {
         "params": {"usable_kwh": 35.04, "power_kw": 10.0, "reserve_pct": 10, "rt_eff": 90,
                    "grid_charge": True, "export": True, "car_from_battery": True, "plan": "current"},
     },
+    # Temporary: run the old automations' rules (these defaults) alongside, as a simulation,
+    # and compare them with what Energy Manager really does while it's live
+    "compare_old": True,
     "forecast": {
         "learn": True,
         "learn_days": 14,
@@ -243,7 +254,10 @@ class Settings:
                 saved = json.load(fh)
             # Lists (loads, devices, plans) are replaced whole, not merged item by item.
             self.data = _merge(DEFAULTS, saved)
+            self._dirty = False
             self._migrate()
+            if self._dirty:
+                self.save()
 
     def _migrate(self) -> None:
         """Move settings still on an old default to the new one (a value someone chose is kept)."""
@@ -251,6 +265,21 @@ class Settings:
         for key, old, new in (("tesla_stop_s", 600, 180), ("tesla_min_on_s", 1200, 300)):
             if car.get(key) == old:
                 car[key] = new
+        done = self.data.setdefault("migrations", [])
+        if "0.11-hot-water-meter" not in done:
+            # The Shelly EM Gen4 at the tank (element CT + temperature probe), off-peak pre-heat
+            # on poor days finishing at 06:00, and handing control to Energy Manager (23 Dec 2026)
+            hw = self.load_cfg("hot_water")
+            if hw is not None:
+                prefix = "sensor.laundry_shelly_em_g4_hot_water_system_controller_"
+                hw["power_sensor"] = hw.get("power_sensor") or \
+                    prefix + "energy_meter_0_hotwater_element_power"
+                hw["temp_sensor"] = hw.get("temp_sensor") or prefix + "temperature"
+                hw.update({"allow_offpeak_preheat": True, "preheat_start": "03:00",
+                           "preheat_end": "06:00", "preheat_max_h": 3.0, "peak_topup_max_h": 1.0})
+            self.data["shadow_mode"] = False
+            done.append("0.11-hot-water-meter")
+            self._dirty = True
 
     def save(self) -> None:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)

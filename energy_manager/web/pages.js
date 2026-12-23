@@ -281,12 +281,39 @@ function shiftPeriod(period, day, n) {
   return out > EM.today() ? EM.today() : out;
 }
 
+// ================================================================ OLD RULES vs LIVE
+// Temporary: while live, the old automations' rules run as a simulation next to the app
+function compareCard(cmp, loads) {
+  if (!cmp.enabled) return "";
+  const hw = loads.find((l) => l.id === "hot_water");
+  const rows = cmp.days.map((d) => {
+    const cells = loads.map((l) => `<td class="r">${((d.load_actual_s[l.id] || 0) / 3600).toFixed(1)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)}</td>`).join("");
+    const kwh = hw ? (d.load_kwh || {})[hw.id] : null, gk = hw ? (d.load_grid_kwh || {})[hw.id] : null;
+    const saving = d.virtual_cost_c - d.actual_cost_c;
+    return `<tr><td>${EM.dayLabel(d.day)}${d.day === EM.today() ? " (so far)" : ""}</td>${cells}
+      <td class="r">${kwh ? `${kwh.toFixed(1)} <span class="muted">(${(gk || 0).toFixed(1)} grid)</span>` : "–"}</td>
+      <td class="r">${(d.actual_import_wh / 1000).toFixed(1)}</td><td class="r">${(d.virtual_import_wh / 1000).toFixed(1)}</td>
+      <td class="r">${(d.actual_export_wh / 1000).toFixed(1)}</td><td class="r">${(d.virtual_export_wh / 1000).toFixed(1)}</td>
+      <td class="r">${fmtC(d.actual_cost_c)}</td><td class="r">${fmtC(d.virtual_cost_c)}</td>
+      <td class="r ${saving >= 0 ? "delta-up" : "delta-down"}">${saving >= 0 ? "" : "−"}${fmtC(Math.abs(saving))}</td></tr>`;
+  }).join("");
+  const total = cmp.days.reduce((a, d) => a + (d.virtual_cost_c - d.actual_cost_c), 0);
+  return `<div class="card" style="margin-top:16px"><div class="card-head"><h2>Energy Manager against the old automations</h2></div>
+    <p class="muted" style="margin-top:0">The old hot water and pool rules (4.2 kW start, 3 h by 15:00 with the noon check, no off-peak pre-heat) keep running here as a simulation; nothing is switched by them. “EM” is what really happened. Grid and cost are the whole house, from the live meter, adjusted for what the old rules would have switched differently. Turn this off in Settings when you've seen enough.</p>
+    <div class="kpis">${EM.kpi("Days compared", String(cmp.days.length), "")}${EM.kpi("Energy Manager saved", `${total >= 0 ? "" : "−"}${fmtC(Math.abs(total))}`, "", "Against the old rules over these days")}</div>
+    <div class="scroll"><table class="t">
+      <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)} h</th>`).join("")}<th class="r" rowspan="2">Hot water kWh</th><th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Export kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Saved</th></tr>
+      <tr>${loads.map(() => `<th class="r">EM</th><th class="r">Old</th>`).join("")}<th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="20" class="empty">The first day of comparison will appear here.</td></tr>`}</tbody></table></div></div>`;
+}
+
 // ================================================================ SHADOW REPORT
 EM.pages.shadow = {
   refresh: 60000,
   async render(main) {
     const [rep, live] = await Promise.all([api("api/shadow"), api("api/live")]);
     const loads = EM.state.settings.loads;
+    const cmp = live.shadow ? null : await api("api/compare");
     const rows = rep.days.map((d) => {
       const cells = loads.map((l) => {
         const a = (d.load_actual_s[l.id] || 0) / 3600, v = (d.load_virtual_s[l.id] || 0) / 3600;
@@ -311,6 +338,7 @@ EM.pages.shadow = {
         <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)} h</th>`).join("")}<th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Difference</th></tr>
         <tr>${loads.map(() => `<th class="r">Now</th><th class="r">App</th>`).join("")}<th class="r">Now</th><th class="r">App</th><th class="r">Now</th><th class="r">App</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="20" class="empty">The first day of comparison will appear here.</td></tr>`}</tbody></table></div></div>
+      ${cmp ? compareCard(cmp, loads) : ""}
       <div class="card" style="margin-top:16px"><div class="card-head"><h2>${live.shadow ? "Ready to hand over?" : "Back to shadow mode"}</h2></div>
         ${live.shadow ? `<p class="muted" style="margin-top:0">When you go live, Energy Manager switches the hot water and pool itself. Turn off the old automations first (“HWS solar control” and “Pool pump solar control”) so two systems don't fight over the same switch.</p>
           <button class="btn primary" id="go-live">Go live…</button> <span id="go-live-confirm"></span>` :

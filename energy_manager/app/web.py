@@ -359,6 +359,11 @@ class Api:
             days.append(asdict(eng.today))
         return web.json_response({"days": days[::-1]})
 
+    async def compare(self, request: web.Request) -> web.Response:
+        """Old automations' rules (simulated) against what Energy Manager really did."""
+        rep = self.s.old_rules.report() if self.s.settings.data.get("compare_old") else {"days": []}
+        return web.json_response({**rep, "enabled": bool(self.s.settings.data.get("compare_old"))})
+
     # -------------------------------------------------------------- commands
     async def set_mode(self, request: web.Request) -> web.Response:
         load_id = request.match_info["load"]
@@ -487,6 +492,7 @@ def build_app(app_state) -> web.Application:
     r.add_get("/api/log", api.log)
     r.add_get("/api/shadow", api.shadow_report)
     r.add_post("/api/shadow", api.set_shadow)
+    r.add_get("/api/compare", api.compare)
     r.add_post("/api/loads/{load}/mode", api.set_mode)
     r.add_post("/api/car/trip", api.set_trip)
     r.add_post("/api/car/takeover", api.car_take_over)
