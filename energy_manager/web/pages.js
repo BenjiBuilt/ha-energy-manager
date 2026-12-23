@@ -93,7 +93,17 @@ function compareNote(data) {
   return w ? `<span class="delta neutral">▲▼</span> Arrows compare with <b>${esc(w.long)}</b>.` : "";
 }
 
-function consumersCard(t, names) {
+function sourceNotes(sources, names) {
+  return Object.entries(sources || {}).map(([id, src]) => {
+    const name = esc(names[id] || id);
+    const kw = src.power_w ? `${(src.power_w / 1000).toFixed(2)} kW` : "its power";
+    if (src.metered_from && !src.estimated_hours) return `${name} is from its own meter.`;
+    if (src.metered_from) return `${name} is from its own meter since ${EM.dayLabel(new Date(src.metered_from).toISOString().slice(0, 10))}; before that, run time × ${kw}.`;
+    return `${name} is run time × ${kw} (no meter).`;
+  }).join(" ");
+}
+
+function consumersCard(t, names, sources) {
   const entries = Object.entries(t.consumers || {}).filter(([, v]) => v > 0.01).sort((a, b) => b[1] - a[1]);
   const listed = entries.reduce((a, [, v]) => a + v, 0);
   if (t.house) entries.push(["__other", Math.max(t.house - listed, 0)]);
@@ -103,7 +113,7 @@ function consumersCard(t, names) {
       <span>${esc(id === "__other" ? "Everything else" : names[id] || id)}</span>
       <div class="bar" style="height:10px"><span style="width:${(v / max) * 100}%;background:var(--home)"></span></div>
       <span class="num r" style="text-align:right">${EM.fmtKWh(v, 1)} <span class="muted small">${t.house ? fmtPct(v / t.house) : ""}</span></span></div>`).join("")}
-    <div class="small muted">Hot water is worked out from run time × element power until it has its own meter.${names.car ? ` ${esc(names.car)} is from the car's own charging current, counted only while it's at home.` : ""}</div></div>`;
+    <div class="small muted">${sourceNotes(sources, names)}${names.car ? ` ${esc(names.car)} is from the car's own charging current, counted only while it's at home.` : ""}</div></div>`;
 }
 
 function bandsCard(t) {
@@ -202,7 +212,7 @@ EM.pages.today = {
     }
     EM.barChart($("#t-energy"), { height: 220, label: "Energy by hour", buckets: energyBuckets({ buckets: data.buckets.filter((b) => !b.future && !b.empty) }, hourLabel, hourTip) });
     EM.barChart($("#t-solar"), { height: 220, label: "Solar by array", buckets: solarBuckets(data, hourLabel, hourTip) });
-    $("#t-cons").innerHTML = consumersCard(data.totals, data.names.consumers);
+    $("#t-cons").innerHTML = consumersCard(data.totals, data.names.consumers, data.names.sources);
     $("#t-bands").innerHTML = bandsCard(data.totals);
     $("#t-table").innerHTML = `<div class="card" style="margin-top:16px">${tableView({ buckets: data.buckets.filter((b) => !b.future && !b.empty) }, (t) => hourTip(t))}</div>`;
     $("#d-updated").textContent = `Updated ${new Date().toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" })}`;
@@ -252,7 +262,7 @@ EM.pages.history = {
         return { key: b.t, label: labelFn(b.t), tipTitle: tipFn(b.t), pos: net > 0 ? [{ name: "Net cost", colour: "var(--grid)", v: net }] : [], neg: net < 0 ? [{ name: "Net credit", colour: "var(--export)", v: -net }] : [],
           extra: [{ name: "Without solar", value: fmtC(b.no_solar_cost_c) }] };
       }) });
-    $("#h-cons").innerHTML = consumersCard(data.totals, data.names.consumers);
+    $("#h-cons").innerHTML = consumersCard(data.totals, data.names.consumers, data.names.sources);
     $("#h-bands").innerHTML = bandsCard(data.totals);
     $("#h-table").innerHTML = tableView({ buckets: data.buckets.filter((b) => !b.empty) }, tipFn);
   },

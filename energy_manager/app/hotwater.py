@@ -52,13 +52,13 @@ def refill_kwh(engine: "Engine", cfg: dict) -> tuple[float, str]:
     days = [v for v in days if v and v >= 1.0]
     if len(days) >= 3:
         return round(statistics.median(days), 2), f"median of the last {len(days)} days"
-    rated = float(cfg.get("rated_power_w") or 3600) / 1000
-    return round(float(cfg.get("daily_min_h") or 3) * rated, 2), "daily minimum until there's a week of data"
+    kw = (engine.typical_power_w(cfg) or 3600) / 1000
+    return round(float(cfg.get("daily_min_h") or 3) * kw, 2), "daily minimum until there's a week of data"
 
 
 def refill_h(engine: "Engine", cfg: dict) -> float:
     kwh, _ = refill_kwh(engine, cfg)
-    kw = float(cfg.get("rated_power_w") or 3600) / 1000
+    kw = (engine.typical_power_w(cfg) or 3600) / 1000
     return min(max(kwh / kw, 0.5), 6.0)
 
 

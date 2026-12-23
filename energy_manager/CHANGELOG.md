@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.1
+
+Fix: hot water pre-heated overnight on 24 Dec although the day's forecast was 48 kWh.
+
+- **Cause:** once the hot water had its own power sensor, the planner's baseline (house load without the managed loads) only took out what that sensor had recorded, which began on 23 Dec. The 13 days before kept the element's 3.6 kW at midday, so the baseline read 3.5–4.7 kW from 9 to 14 and the plan found no hour with enough spare solar for the element. The pre-heat then saw a day "short of solar".
+- **Metered energy everywhere:** a new helper gives each managed load's real energy per hour, from its own meter where it has data (either CT direction) and from run time × the power its meter has learned only for the hours before the meter. Used by the planner's baseline and by the Today/History "Where the energy went" breakdown, whose note now says which loads are metered and since when.
+- **The car comes out of the baseline too:** its home charging (charging current × voltage) was also counted as house load.
+- **Learned element power:** the engine learns what the element really draws (about 3.63 kW, not the 3.7 kW rating) and uses it for planning, the reheat estimate, the tile and anything that has to assume a power while the element is off.
+- The pre-heat decision now logs the plan's spare-solar hours and the day's forecast it was based on.
+
 ## 0.12.0
 
 The hot water's daily minimum is now "hot by the deadline", read from the element meter and the probe on top of the tank.

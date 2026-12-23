@@ -123,7 +123,7 @@ function flowSignature(m) {
 
 function usingNow(live) {
   const rows = [];
-  (live.engine.loads || []).forEach((l) => rows.push({ name: l.name, icon: l.icon, w: l.actual_on && l.heating !== false ? (l.power_w ?? l.rated_power_w ?? 0) : 0, managed: true }));
+  (live.engine.loads || []).forEach((l) => rows.push({ name: l.name, icon: l.icon, w: l.actual_on && l.heating !== false ? (l.power_w ?? l.typical_power_w ?? 0) : 0, managed: true }));
   const car = live.engine.car || {};
   rows.push({ name: EM.state.settings?.car?.name || "Car", icon: "car", w: car.charging_w || 0, managed: true });
   const ac = (live.devices || []).filter((d) => d.icon === "ac");
@@ -150,8 +150,8 @@ function gauge(live) {
   const has = total !== null && total !== undefined;
   const car = live.engine.car || {};
   const carName = EM.state.settings?.car?.name || "Car";
-  const users = (live.engine.loads || []).filter((l) => l.actual_on && l.heating !== false && (l.power_w ?? l.rated_power_w ?? 0) > 15)
-    .map((l) => ({ name: l.name, w: l.power_w ?? l.rated_power_w ?? 0 }));
+  const users = (live.engine.loads || []).filter((l) => l.actual_on && l.heating !== false && (l.power_w ?? l.typical_power_w ?? 0) > 15)
+    .map((l) => ({ name: l.name, w: l.power_w ?? l.typical_power_w ?? 0 }));
   if ((car.charging_w || 0) > 15) users.push({ name: carName, w: car.charging_w });
   const used = has ? Math.min(Math.max(snap.managed_actual_w ?? users.reduce((a, u) => a + u.w, 0), 0), Math.max(total, 0)) : 0;
   const free = has ? total - used : null;
@@ -223,7 +223,7 @@ function loadTile(l, shadow) {
   const boosting = !!l.boost_until;
   // "hot" mode: the ring is heating time against a typical reheat, full once the tank is hot
   const hotMode = l.hot && l.hot.mode === "hot";
-  const need = hotMode ? Math.round(10 * l.hot.refill_kwh / ((l.rated_power_w || 3600) / 1000)) / 10 : (l.daily_min_h || 0);
+  const need = hotMode ? Math.round(10 * l.hot.refill_kwh / ((l.typical_power_w || l.rated_power_w || 3600) / 1000)) / 10 : (l.daily_min_h || 0);
   const runtime = hotMode ? (l.hot.met ? need : Math.min(l.hot.heat_h_today, need * 0.99)) : (shadow ? l.runtime_virtual_h : l.runtime_actual_h);
   const [statusText, statusTone] = STATUS[l.status] || [l.status, ""];
   const on = l.actual_on;
@@ -238,7 +238,7 @@ function loadTile(l, shadow) {
     <div class="tile-head">
       <span class="tile-ico ${drawing ? "on" : ""}">${EM.iconFor(l.icon)}</span>
       <div class="tile-title"><div class="tile-name">${esc(l.name)}</div>
-        <div class="tile-state">${l.actual_on === null ? "Switch unavailable" : on ? (hot ? "On · tank is hot" : `On · ${fmtW(l.power_w ?? l.rated_power_w, 1)}`) : "Off"}${l.temp_c !== null && l.temp_c !== undefined ? ` · ${l.temp_c.toFixed(0)}°C` : ""}</div></div>
+        <div class="tile-state">${l.actual_on === null ? "Switch unavailable" : on ? (hot ? "On · tank is hot" : `On · ${fmtW(l.power_w ?? l.typical_power_w, 1)}`) : "Off"}${l.temp_c !== null && l.temp_c !== undefined ? ` · ${l.temp_c.toFixed(0)}°C` : ""}</div></div>
       <span class="chip ${statusTone}">${statusText}</span>
     </div>
     <div class="tile-body">

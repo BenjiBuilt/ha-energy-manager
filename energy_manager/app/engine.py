@@ -87,6 +87,7 @@ class LoadState:
     cutout_temp: float | None = None  # top of the tank then
     demand_since: bool = False        # used since that cut-out: needs heat again
     heat_s_today: float = 0.0         # time the element really drew today
+    power_w: float | None = None      # what the load really draws when running, learned from its meter
     meter_seen: str | None = None
     temp_seen: str | None = None
     hot_watch_since: str | None = None
@@ -328,7 +329,7 @@ class Engine:
             return 0.0
         if state.heating is False and state.actual_on:
             return 0.0
-        return float(cfg.get("rated_power_w", 0))
+        return self.typical_power_w(cfg)
 
     def queue_alert(self, title: str, message: str) -> None:
         self._alerts_out.append((title, message))
@@ -344,6 +345,13 @@ class Engine:
                 await self.ha.call_service(domain, service, data={"title": title, "message": message})
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Couldn't send the alert through %s", target)
+
+    def typical_power_w(self, cfg: dict) -> float:
+        """What the load draws when it runs: learned from its own meter, else its rated power."""
+        st = self.loads.get(cfg["id"])
+        if st and st.power_w:
+            return float(st.power_w)
+        return float(cfg.get("rated_power_w") or 0)
 
     def _measured_w(self, cfg: dict) -> float | None:
         """The load's own power sensor, if it has one and it's reporting. Absolute value, so a
@@ -507,6 +515,7 @@ class Engine:
             short_h = self._preheat_short_h(cfg)
             max_h = float(cfg.get("preheat_max_h", 1.5))
             hot = hw.hot_mode(cfg) and self._measured_w(cfg) is not None
+            raw_short = short_h
             if hot and short_h is not None and short_h >= 0.25:
                 # Solar won't get it hot: buy at least preheat_fraction of a typical reheat at
                 # off-peak (the thermostat stops it sooner if the tank fills), solar does the rest
@@ -521,9 +530,11 @@ class Engine:
                 kwh, basis = hw.refill_kwh(self, cfg)
                 self.record(now, cfg["id"], "preheat",
                             f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c, finishing "
-                            f"at {cfg.get('preheat_end', '06:00')}: today's solar forecast won't get the tank "
-                            f"hot (a reheat is about {kwh:g} kWh, {basis}). Stops early if the thermostat "
-                            "cuts out", True)
+                            f"at {cfg.get('preheat_end', '06:00')}: today's plan has spare solar for only "
+                            f"{max(hw.refill_h(self, cfg) - raw_short, 0):.1f} of the {hw.refill_h(self, cfg):.1f} h "
+                            f"a reheat takes (about {kwh:g} kWh, {basis}; forecast "
+                            f"{self.forecaster.day_total_kwh(now.date())['total']:g} kWh). Stops early if the "
+                            "thermostat cuts out", True)
             elif st.preheat_target_s >= 600 and self._offpeak_now(now):
                 self.record(now, cfg["id"], "preheat",
                             f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c: today's "
@@ -626,7 +637,7 @@ class Engine:
 
     def _measured_or_rated(self, cfg: dict) -> float:
         measured = self._measured_w(cfg)
-        return measured if measured and measured > METER_IDLE_W else float(cfg.get("rated_power_w", 0))
+        return measured if measured and measured > METER_IDLE_W else self.typical_power_w(cfg)
 
     def _window(self, now: datetime, cfg: dict) -> tuple[bool, bool, str]:
         """(may_run, may_start, reason if not)."""
@@ -963,6 +974,7 @@ class Engine:
                 self.record(now, cfg["id"], "heating",
                             f"Element drawing again ({measured:.0f} W): the thermostat has closed", True)
             hw.on_draw(self, now, cfg, st, f"Element drawing ({measured:.0f} W): the tank needs heat")
+            st.power_w = measured if st.power_w is None else round(0.98 * st.power_w + 0.02 * measured, 1)
             st.heating, st.tank_full_until, st.idle_since = True, None, None
         elif measured < METER_IDLE_W:
             if not st.idle_since:
@@ -1542,7 +1554,7 @@ class Engine:
                 "daily_min_h": need, "deadline": cfg.get("deadline"),
                 "latest_start": latest.isoformat() if latest else None,
                 "power_w": self._measured_w(cfg)
-                if self._measured_w(cfg) is not None else (cfg.get("rated_power_w") if st.actual_on and st.heating is not False else 0),
+                if self._measured_w(cfg) is not None else (self.typical_power_w(cfg) if st.actual_on and st.heating is not False else 0),
                 "measured": self._measured_w(cfg) is not None,
                 "temp_c": self.ha.number(cfg.get("temp_sensor")) if cfg.get("temp_sensor") else None,
                 "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),
@@ -1552,6 +1564,7 @@ class Engine:
                 "check": {"day": st.topup_day, "heated_h": round(st.topup_s / 3600, 2), "done": st.topup_done},
                 **self._hot_status(self.now(), cfg, st),
                 "rated_power_w": cfg.get("rated_power_w"),
+                "typical_power_w": round(self.typical_power_w(cfg)),
                 "heating": st.heating, "tank_full_until": st.tank_full_until,
             })
         # The daily counts only roll over when the Tesla control runs, which it doesn't while

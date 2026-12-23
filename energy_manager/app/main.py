@@ -41,9 +41,19 @@ class AppState:
         # Temporary: the old automations' rules, simulated alongside while the app is live
         self.old_rules = OldRulesEngine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
+        # Metered energy everywhere: the loads' learned draw for hours before their meters,
+        # and the car's own charging taken out of the planner's baseline
+        self.history.power_for = self.engine.typical_power_w
+        self.planner.car_hours = self._car_hours
         self.whatif = WhatIf(self.ha, self.settings, self.tariff)
         self._lock = asyncio.Lock()
         self._published: dict[str, tuple] = {}
+
+    async def _car_hours(self, start, end):
+        car = self.settings.data.get("car") or {}
+        if not (car.get("enabled") and car.get("charge_amps")):
+            return {}
+        return await self.history._car_hours(car, start, end)
 
     def tariff(self) -> Tariff:
         import json

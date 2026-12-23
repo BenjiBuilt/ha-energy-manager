@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .loadenergy import load_kwh_by_hour
 from .planner import _on_fraction_by_hour
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class History:
         self.settings = settings
         self.tariff_getter = tariff_getter
         self.forecaster = forecaster
+        self.power_for = None  # engine.typical_power_w: the load's measured draw, for pre-meter hours
 
     @property
     def tz(self) -> ZoneInfo:
@@ -148,7 +150,10 @@ class History:
         energy_ids = [site["grid_import_energy"], site["grid_export_energy"]]
         energy_ids += [a["energy"] for a in arrays if a.get("energy")]
         power_ids = []
-        for item in devices + loads:
+        # Managed loads without an energy sensor: their own meter, run time × power before it
+        metered_loads = [l for l in loads if not l.get("energy_sensor")
+                         and (l.get("power_sensor") or l.get("switch"))]
+        for item in devices + [l for l in loads if l not in metered_loads]:
             if item.get("energy") or item.get("energy_sensor"):
                 energy_ids.append(item.get("energy") or item.get("energy_sensor"))
             elif item.get("power") or item.get("power_sensor"):
@@ -173,25 +178,19 @@ class History:
         exp = series(site["grid_export_energy"])
         solar = {a["id"]: series(a.get("energy")) for a in arrays}
         consumers: dict[str, dict[int, float]] = {}
-        for item in devices + loads:
+        for item in devices + [l for l in loads if l not in metered_loads]:
             energy = item.get("energy") or item.get("energy_sensor")
             power = item.get("power") or item.get("power_sensor")
             if energy:
                 consumers[item["id"]] = series(energy)
             elif power:
                 consumers[item["id"]] = series(power, "mean")
-        # Loads with only a switch: on-time x rated power (up to ~6 weeks of history)
-        switch_only = [l for l in loads if not l.get("energy_sensor") and not l.get("power_sensor")
-                       and l.get("switch")]
-        if switch_only and (end - start) <= timedelta(days=45):
-            try:
-                hist = await self.ha.history([l["switch"] for l in switch_only], start, end)
-                for load in switch_only:
-                    frac = _on_fraction_by_hour(hist.get(load["switch"], []), start, end, tz)
-                    consumers[load["id"]] = {ts: f * float(load.get("rated_power_w", 0)) / 1000
-                                             for ts, f in frac.items()}
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("History for switch loads failed: %s", err)
+        sources: dict[str, dict] = {}
+        for load in metered_loads:
+            power_w = self.power_for(load) if self.power_for else None
+            consumers[load["id"]], sources[load["id"]] = await load_kwh_by_hour(
+                self.ha, load, start, end, tz, power_w)
+            sources[load["id"]]["power_w"] = round(power_w or float(load.get("rated_power_w") or 0))
 
         # The car: its own charging current x voltage (wall side), only while it's at home
         car = self.settings.data.get("car") or {}
@@ -300,4 +299,5 @@ class History:
                     "solar": {a["id"]: a["name"] for a in arrays},
                     "consumers": {**{i["id"]: i["name"] for i in devices + loads}, **names_extra},
                     "colours": {a["id"]: a.get("colour") for a in arrays},
+                    "sources": sources,
                 }}

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from . import car as car_mod
 from . import hotwater as hw
+from .loadenergy import load_kwh_by_hour
 from .engine import _hhmm
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,40 +31,38 @@ class Planner:
         self.baseline_w: dict[int, float] = {}  # house load excluding managed loads, by hour
         self.baseline_updated: datetime | None = None
         self.plan: dict[str, Any] = {}
+        self.car_hours = None  # async (start, end) -> {hour ms: kWh} the car drew at home
 
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.ha.config.get("time_zone", "Australia/Brisbane"))
 
     async def refresh_baseline(self, days: int = 14) -> None:
-        """Typical house load per hour of day, with the hot water and pool taken out."""
+        """Typical house load per hour of day, with the managed loads and the car taken out.
+
+        Each managed load comes off as it really ran: its own meter where there is one, run time
+        × its measured power before the meter was fitted. Left in, the hot water (3.6 kW) and the
+        car would look like house load at midday and the plan would see no spare solar."""
         end = datetime.now(self.tz).replace(minute=0, second=0, microsecond=0)
         start = end - timedelta(days=days)
         site = self.settings.data["site"]
         house_power = site.get("house_power") or "sensor.house_load_total"
-        ids = [house_power]
+        stats = await self.ha.statistics([house_power], start, end, "hour", ["mean"])
+        managed_by_ts: dict[int, float] = defaultdict(float)  # W (kWh over an hour × 1000)
         for load in self.settings.data["loads"]:
-            if load.get("power_sensor"):
-                ids.append(load["power_sensor"])
-        stats = await self.ha.statistics(ids, start, end, "hour", ["mean"])
-        sums: dict[int, list[float]] = defaultdict(list)
-        managed_by_ts: dict[int, float] = defaultdict(float)
-        for load in self.settings.data["loads"]:
-            for row in stats.get(load.get("power_sensor") or "", []):
-                managed_by_ts[row["start"]] += row.get("mean") or 0
-        # Loads without a power sensor: on-time from history x rated power
-        no_sensor = [l for l in self.settings.data["loads"]
-                     if not l.get("power_sensor") and l.get("switch")]
-        if no_sensor:
+            if not (load.get("power_sensor") or load.get("switch")):
+                continue
+            kwh, _ = await load_kwh_by_hour(self.ha, load, start, end, self.tz,
+                                            self.engine.typical_power_w(load))
+            for ts, v in kwh.items():
+                managed_by_ts[ts] += v * 1000
+        if self.car_hours:
             try:
-                hist = await self.ha.history([l["switch"] for l in no_sensor], start, end)
+                for ts, v in (await self.car_hours(start, end)).items():
+                    managed_by_ts[ts] += v * 1000
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Baseline history failed: %s", err)
-                hist = {}
-            for load in no_sensor:
-                for ts, frac in _on_fraction_by_hour(hist.get(load["switch"], []), start, end,
-                                                     self.tz).items():
-                    managed_by_ts[ts] += frac * float(load.get("rated_power_w", 0))
+                _LOGGER.warning("Car history for the baseline failed: %s", err)
+        sums: dict[int, list[float]] = defaultdict(list)
         for row in stats.get(house_power, []):
             mean = row.get("mean")
             if mean is None:
@@ -156,7 +155,7 @@ class Planner:
                 runtime_h = need_h if hw.hot_met(self.engine, now, st) else min(st.heat_s_today / 3600, need_h)
         elif st:
             runtime_h = (st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s) / 3600
-        power = float(cfg.get("rated_power_w", 0))
+        power = self.engine.typical_power_w(cfg)
         # Hourly-average spare the engine needs to start the load, and to keep it running
         start_w = max(power * 0.9, float(cfg.get("start_spare_w") or 0) * 0.9)
         keep_w = max(power - float(cfg.get("stop_import_w") or 300), 0)
@@ -285,7 +284,7 @@ class Planner:
         budget = min(hours_left, float(cfg.get("preheat_max_h", 1.5)))
         if budget < 1 / 6:
             return hours_left
-        power = float(cfg.get("rated_power_w", 0))
+        power = self.engine.typical_power_w(cfg)
         begin = max(w_start, w_end - timedelta(hours=budget))  # as late as possible, like the engine
         for s in slots:
             t = datetime.fromisoformat(s["t"])
