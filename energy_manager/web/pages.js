@@ -160,8 +160,9 @@ async function timelineCard(day, host) {
   const s = new Date(tl.start).getTime(), e = new Date(tl.end).getTime();
   const pos = (iso) => ((new Date(iso).getTime() - s) / (e - s)) * 100;
   const bars = (spans, cls) => spans.map(([a, b]) => `<div class="${cls}" style="left:${pos(a)}%;width:${Math.max(pos(b) - pos(a), 0.3)}%" title="${EM.time(a)}–${EM.time(b)}"></div>`).join("");
-  host.innerHTML = `${EM.legend([{ name: "Actually ran", colour: "var(--home)" }, { name: "Energy Manager decided", colour: "transparent", kind: "outline" }])}
-    ${tl.rows.map((r) => `<div class="tl-row"><div class="tl-name">${esc(r.name)}</div><div class="tl-track">${bars(r.actual, "a")}${bars(r.decided, "d")}</div></div>`).join("")}
+  const metered = tl.rows.some((r) => r.heating);
+  host.innerHTML = `${EM.legend([{ name: metered ? "Switched on" : "Actually ran", colour: "var(--home)" }, ...(metered ? [{ name: "Element heating (metered)", colour: "var(--solar-1)" }] : []), { name: "Energy Manager decided", colour: "transparent", kind: "outline" }])}
+    ${tl.rows.map((r) => `<div class="tl-row"><div class="tl-name">${esc(r.name)}</div><div class="tl-track">${bars(r.actual, "a")}${r.heating ? bars(r.heating, "h") : ""}${bars(r.decided, "d")}</div></div>`).join("")}
     <div class="tl-axis"><div></div><div class="ticks">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h === 0 || h === 24 ? "12am" : h === 12 ? "12pm" : h > 12 ? h - 12 + "pm" : h + "am"}</span>`).join("")}</div></div>`;
 }
 
@@ -382,7 +383,7 @@ EM.pages.log = {
     }
     const res = await api(`api/log?date=${st.date}${st.load ? `&load=${st.load}` : ""}`);
     const names = Object.fromEntries([...EM.state.settings.loads.map((l) => [l.id, l.name]), ["car", "Car"], ["app", "Energy Manager"]]);
-    const label = { on: "Turn on", off: "Turn off", actual_on: "Switched on", actual_off: "Switched off", mode: "Mode", boost_end: "Boost ended", tank_full: "Tank hot", error: "Error", shadow: "Shadow mode", live: "Live", settings: "Settings", current: "Charge current" };
+    const label = { on: "Turn on", off: "Turn off", actual_on: "Switched on", actual_off: "Switched off", mode: "Mode", boost_end: "Boost ended", tank_full: "Tank hot", heating: "Heating again", demand: "Hot water used", check: "Deadline check", preheat: "Pre-heat", loss: "Heat loss", alert: "⚠ Alert", alert_clear: "Alert cleared", dropout: "Stopped reporting", dropout_end: "Reporting again", error: "Error", shadow: "Shadow mode", live: "Live", settings: "Settings", current: "Charge current" };
     $("#log-body").innerHTML = res.rows.length ? res.rows.map((r) => `<tr><td class="num">${new Date(r.t).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", second: "2-digit" })}</td>
       <td>${esc(names[r.load] || r.load)}</td><td>${esc(label[r.action] || r.action)}${r.shadow && (r.action === "on" || r.action === "off") ? ' <span class="tag" style="font-size:10px">shadow</span>' : ""}</td>
       <td>${esc(r.reason)}</td><td>${r.actual === true ? "On" : r.actual === false ? "Off" : ""}</td><td>${esc(r.user || "")}</td></tr>`).join("") :

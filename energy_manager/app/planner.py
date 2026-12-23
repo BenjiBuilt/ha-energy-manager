@@ -174,6 +174,16 @@ class Planner:
                      "day": day.isoformat(), "need_h": need_h, "done_h": round(done, 2),
                      "deadline": cfg.get("deadline"), "runs": [], "solar_h": 0.0,
                      "grid_h": 0.0, "grid_kwh": 0.0, "grid_cost_c": 0.0, "cost_c": 0.0}
+            if hot:
+                kwh_need, basis = hw.refill_kwh(self.engine, cfg)
+                entry.update({"mode": "hot", "refill_kwh": kwh_need, "refill_basis": basis,
+                              "power_w": round(power)})
+                if offset == 0 and st:
+                    entry.update({"met": hw.hot_met(self.engine, now, st), "last_cutout": st.last_cutout,
+                                  "used_since": st.demand_since,
+                                  "heat_h": round(st.heat_s_today / 3600, 2),
+                                  "preheat_done_h": round(st.preheat_s / 3600, 2)
+                                  if st.preheat_day == day.isoformat() else 0.0})
             if remaining <= 0:
                 entry["status"] = "done"
                 out.append(entry)
@@ -281,9 +291,16 @@ class Planner:
         w_end = _hhmm(day, cfg.get("preheat_end", "06:00"), self.tz)
         if now >= w_end:
             return None  # no pre-heat this morning: the normal guarantee is the backstop
-        budget = min(hours_left, float(cfg.get("preheat_max_h", 1.5)))
+        short = hours_left
+        if entry.get("mode") == "hot":
+            if short < 0.25:
+                return hours_left
+            # As the engine does: at least preheat_fraction of a reheat, solar does the rest
+            short = max(short, float(cfg.get("preheat_fraction", 0.8)) * float(entry["need_h"]))
+        budget = min(short, float(cfg.get("preheat_max_h", 1.5)))
         if budget < 1 / 6:
             return hours_left
+        excess = max(budget - hours_left, 0.0)
         power = self.engine.typical_power_w(cfg)
         begin = max(w_start, w_end - timedelta(hours=budget))  # as late as possible, like the engine
         for s in slots:
@@ -305,6 +322,17 @@ class Planner:
             entry["cost_c"] += cost
             budget -= take
             hours_left -= take
+        if excess > 0.01:  # the pre-heat covers part of what solar would have done: drop that
+            for run in sorted([r for r in entry["runs"] if r["source"] == "solar"],
+                              key=lambda r: r["t"], reverse=True):
+                cut = min(run["h"], excess)
+                run["h"] = round(run["h"] - cut, 3)
+                run["kwh"] = round(run["kwh"] * (run["h"] / (run["h"] + cut)) if run["h"] + cut else 0, 2)
+                entry["solar_h"] -= cut
+                excess -= cut
+                if excess <= 0.01:
+                    break
+            entry["runs"] = [r for r in entry["runs"] if r["h"] > 0.005]
         return max(hours_left, 0.0)
 
     def _day_summary(self, day0: datetime, slots: list[dict], loads: list[dict],

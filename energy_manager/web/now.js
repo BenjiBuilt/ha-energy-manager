@@ -230,7 +230,7 @@ function loadTile(l, shadow) {
   const hot = l.tank_full_until && new Date(l.tank_full_until) > new Date();
   const drawing = on && l.heating !== false;
   const ringSvg = need ? `<svg viewBox="0 0 96 96" class="tile-ring">
-      ${ring(48, 48, 40, [{ v: l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
+      ${ring(48, 48, 40, [{ v: hotMode ? runtime : l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
       ${shadow ? `<circle cx="48" cy="48" r="29" fill="none" stroke="var(--track)" stroke-width="4"/>${ring(48, 48, 29, [{ v: l.runtime_virtual_h, colour: "var(--shadow-tint)" }], need, 4).replace(/<circle[^>]*var\(--track\)[^>]*\/>/, "")}` : ""}
       <text x="48" y="48" text-anchor="middle" class="ring-val">${runtime >= need ? "✓" : runtime.toFixed(1)}</text>
       <text x="48" y="63" text-anchor="middle" class="ring-sub">${runtime >= need ? (hotMode ? "hot" : "done") : `of ${need} h`}</text></svg>` : "";

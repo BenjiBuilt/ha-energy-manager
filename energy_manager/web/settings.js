@@ -30,7 +30,7 @@ const LOAD = [
   ["power_sensor", "Power sensor (optional)", "entity:sensor", "The load's own meter. For the hot water it also shows when the thermostat has opened (tank hot)"],
   ["energy_sensor", "Energy sensor (optional)", "entity:sensor"],
   ["temp_sensor", "Temperature sensor (optional)", "entity:sensor", "Shown and logged only"],
-  ["rated_power_w", "Power when running (W)", "num", "Used when there's no power sensor"],
+  ["rated_power_w", "Power when running (W)", "num", "Only until the power sensor has measured the real draw"],
   ["priority", "Priority", "num", "1 = served first. Lower priority loads are shed first"],
   ["start_spare_w", "Start when spare solar reaches (W)", "num"],
   ["start_hold_s", "…held for (s)", "num"],

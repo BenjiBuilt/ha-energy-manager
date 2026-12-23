@@ -285,6 +285,7 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 .tl-row .tl-name { font-weight: 500; font-size: 13px; }
 .tl-track { position: relative; height: 30px; background: var(--surface-2); border-radius: 6px; border: 1px solid var(--line); }
 .tl-track .a { position: absolute; top: 3px; height: 11px; background: var(--home); border-radius: 3px; }
+.tl-track .h { position: absolute; top: 5px; height: 7px; background: var(--solar-1); border-radius: 2px; }
 .tl-track .d { position: absolute; bottom: 3px; height: 11px; border: 2px solid var(--shadow-tint); border-radius: 3px; background: color-mix(in srgb, var(--shadow-tint) 12%, transparent); }
 .tl-axis { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
 .tl-axis .ticks { position: relative; height: 16px; font-size: 11px; color: var(--ink-3); }

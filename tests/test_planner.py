@@ -111,3 +111,43 @@ def test_grid_top_up_ends_at_deadline(tmp_path):
     assert (end.hour, end.minute) == (16, 30)  # pool deadline, not the end of the hour
     total = sum(b["h"] for b in pool["blocks"])
     assert abs(total - 8) < 0.05
+
+
+def _hot(h):
+    cfg = h.settings.data["loads"][0]
+    cfg.update({"min_mode": "hot", "power_sensor": "sensor.hot_water_element_power",
+                "allow_offpeak_preheat": True, "preheat_start": "00:00", "preheat_end": "06:00",
+                "preheat_max_h": 4.0, "preheat_fraction": 0.8})
+    return cfg
+
+
+def test_hot_mode_plan_preheats_on_a_dull_day(tmp_path):
+    h, planner = make(tmp_path, {"house": 3000, "shed": 1300}, start="2026-12-16T20:00:00")
+    _hot(h)
+    hw = load(planner.build(), "hot_water", "2026-12-17")
+    assert hw["mode"] == "hot" and hw["preheat"] and hw["grid_h"] == pytest.approx(3.0, abs=0.01)
+    assert datetime.fromisoformat(hw["blocks"][0]["start"]).hour == 3  # finishes at 06:00
+
+
+def test_hot_mode_preheat_80_percent_trims_solar(tmp_path):
+    h, planner = make(tmp_path, {"house": 3000, "shed": 1300}, start="2026-12-16T20:00:00")
+    cfg = _hot(h)
+    slots = planner.build()["slots"]
+    entry = {"mode": "hot", "need_h": 3.0, "done_h": 0.0, "solar_h": 1.0, "runs": [
+        {"t": "2026-12-17T10:00:00+10:00", "h": 1.0, "source": "solar", "kwh": 3.7, "cost_c": 11}],
+        "grid_h": 0.0, "grid_kwh": 0.0, "grid_cost_c": 0.0, "cost_c": 11}
+    left = planner._preheat_plan(cfg, None, datetime(2026, 12, 17).date(), slots, entry,
+                                 datetime(2026, 12, 16, 20, tzinfo=TZ))
+    assert entry["grid_h"] == pytest.approx(2.4, abs=0.01)   # 80% of 3 h beats the 2 h shortfall
+    assert entry["solar_h"] == pytest.approx(0.6, abs=0.01)  # solar only does the rest
+    assert left == 0
+
+
+def test_hot_mode_plan_says_hot_once_the_thermostat_cut_out(tmp_path):
+    h, planner = make(tmp_path, {"house": 6000, "shed": 3300}, start="2026-12-16T10:00:00")
+    _hot(h)
+    from app.engine import LoadState
+    h.engine.loads["hot_water"] = LoadState(id="hot_water", last_cutout="2026-12-16T09:30:00+10:00")
+    plan = planner.build()
+    hw = load(plan, "hot_water", "2026-12-16")
+    assert hw["status"] == "done" and hw["met"] and hw["last_cutout"].startswith("2026-12-16T09:30")

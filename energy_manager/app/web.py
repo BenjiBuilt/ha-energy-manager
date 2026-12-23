@@ -148,6 +148,7 @@ class Api:
         for l in cfg["loads"]:
             if l.get("power_sensor"):
                 ids[l["power_sensor"]] = "dev:" + l["id"]
+        load_ids = {l["id"] for l in cfg["loads"]}  # their meters read either way round
 
         car = cfg.get("car") or {}
         car_amps = car.get("charge_amps") if car.get("enabled") else None
@@ -159,7 +160,8 @@ class Api:
                 key = ids.get(stat_id)
                 if not key:
                     continue
-                out[key] = [[r["start"], None if r.get("mean") is None else round(r["mean"])]
+                flip = abs if key.startswith("dev:") and key[4:] in load_ids else (lambda v: v)
+                out[key] = [[r["start"], None if r.get("mean") is None else round(flip(r["mean"]))]
                             for r in rows]
             if car_amps:
                 try:
@@ -249,8 +251,10 @@ class Api:
                 out.append([on_since.isoformat(), end.isoformat()])
             return out
 
+        meters = [l["power_sensor"] for l in loads if l.get("power_sensor") and l.get("infer_thermostat")]
+
         async def fetch():
-            hist = await self.s.ha.history(switches, start, end) if switches else {}
+            hist = await self.s.ha.history(switches + meters, start, end) if switches else {}
             path = os.path.join(self.s.engine.log_dir, f"{day.isoformat()}.jsonl")
             entries = []
             if os.path.exists(path):
@@ -273,9 +277,28 @@ class Api:
                 decided = [(datetime.fromisoformat(e["t"]), e["action"] == "on") for e in entries
                            if e.get("load") == load["id"] and e.get("action") in ("on", "off")]
                 d_initial = bool(decided) and not decided[0][1]
-                rows.append({"id": load["id"], "name": load["name"],
-                             "actual": spans(changes, initial),
-                             "decided": spans(decided, d_initial)})
+                row_out = {"id": load["id"], "name": load["name"],
+                           "actual": spans(changes, initial),
+                           "decided": spans(decided, d_initial)}
+                if load.get("power_sensor") in meters:
+                    # The element really drawing (the relay can be on with the thermostat open)
+                    heat, h_initial = [], False
+                    for i, row in enumerate(hist.get(load["power_sensor"], [])):
+                        stamp = row.get("lu") or row.get("lc") or row.get("last_changed")
+                        when = (datetime.fromtimestamp(stamp, tz) if isinstance(stamp, (int, float))
+                                else parse_ts(stamp))
+                        try:
+                            on = abs(float(row.get("s") or row.get("state"))) >= 1000
+                        except (TypeError, ValueError):
+                            continue
+                        if when is None:
+                            continue
+                        if i == 0 and when <= start:
+                            h_initial = on
+                            continue
+                        heat.append((when.astimezone(tz), on))
+                    row_out["heating"] = spans(heat, h_initial)
+                rows.append(row_out)
             car = self.s.settings.data.get("car") or {}
             if car.get("enabled") and car.get("charging_state"):
                 try:

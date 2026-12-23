@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.2
+
+The hot water's meter and "hot by the deadline" carried through the rest of the app.
+
+- **Plan page:** the hot water is described as "hot for today: the thermostat cut out at …", "should get hot on solar …", "pre-heats … overnight, at least 80% of a reheat" or "up to … from the grid so it's hot by 3 pm", with the typical reheat in kWh and the element's measured power. No more "ran 3 h, its 3 h minimum is done". The "How this plan works" notes say how the hot water is planned.
+- **Plan matches the engine's pre-heat:** at least 80% of a reheat on a short day, with solar planned only for the rest.
+- **Now page:** the hot water ring shows heating against a typical reheat (it was still drawing relay hours).
+- **Today page:** the Managed loads timeline shows when the element was really heating (metered), not just when its relay was on.
+- **Power charts:** a load meter clamped the wrong way round reads positive.
+- **Decision log:** names for the new entries (hot water used, deadline check, pre-heat, heat loss, alerts, stopped/started reporting).
+- Settings and docs say where measured values replace the rated power.
+
 ## 0.12.1
 
 Fix: hot water pre-heated overnight on 24 Dec although the day's forecast was 48 kWh.

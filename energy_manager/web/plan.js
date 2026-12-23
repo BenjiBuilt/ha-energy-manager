@@ -34,7 +34,24 @@ function headline(day, loads, when) {
   return [`Not enough sun ${when}`, `Part of the daily minimum will come from the grid${gridCost > 0 ? `, about ${fmtC(gridCost)}` : ""}.`];
 }
 
+// Hot water with its own meter: the minimum is "hot by the deadline", not hours of run time
+function hotVerdict(l, over) {
+  const name = `<b>${esc(l.name)}</b>`;
+  const reheat = `a reheat is about ${l.refill_kwh} kWh (${hoursText(l.need_h)} at ${(l.power_w / 1000).toFixed(2)} kW)`;
+  if (l.met) return { tone: "good", icon: "✓", text: `${name} is hot for today: the thermostat cut out at ${EM.time(l.last_cutout)}${l.preheat_done_h ? `, after ${fmtH(l.preheat_done_h)} of off-peak pre-heat` : ""}. If it's used, it reheats on spare solar` };
+  if (over || l.status === "done") return { tone: "warn", icon: "!", text: `${name} didn't reach the thermostat today${l.heat_h ? ` (heated ${fmtH(l.heat_h)})` : ""}` };
+  const solar = l.blocks.filter((b) => b.source === "solar");
+  const grid = l.blocks.filter((b) => b.source === "grid");
+  const used = l.used_since ? " It's been used since it was last hot." : "";
+  const heated = l.heat_h > 0.05 ? ` (heated ${fmtH(l.heat_h)} so far)` : "";
+  if (l.status === "solar") return { tone: "good", icon: "☀", text: `${name} should get hot on solar, about ${listSpans(solar)}${heated}. The thermostat ends it; ${reheat}.${used}` };
+  if (l.preheat) return { tone: "warn", icon: "🌙", text: `${name}: solar won't get it hot, so it pre-heats ${hoursText(l.grid_h)} overnight at off-peak (${listSpans(grid)}, about ${fmtC(l.grid_cost_c)}), at least ${Math.round(100 * (EM.state.settings.loads.find((x) => x.id === l.load)?.preheat_fraction ?? 0.8))}% of a reheat${l.solar_h > 0.05 ? `; solar does the rest (${listSpans(solar)})` : ""}. ${reheat}.${used}` };
+  if (l.status === "grid") return { tone: "warn", icon: "⚡", text: `${name}: ${l.solar_h > 0.05 ? `${hoursText(l.solar_h)} on solar${solar.length ? ` (${listSpans(solar)})` : ""}, then ` : ""}up to ${hoursText(l.grid_h)} from the grid ${listSpans(grid)} so it's hot by ${esc(l.deadline)}, about ${fmtC(l.grid_cost_c)}. The thermostat stops it sooner if the tank fills.${used}` };
+  return { tone: "bad", icon: "!", text: `${name} can't fit a reheat in its allowed hours: about ${fmtH(l.short_h)} short` };
+}
+
 function verdict(l, over) {
+  if (l.mode === "hot") return hotVerdict(l, over);
   const need = l.need_h;
   if (over || l.status === "done") {
     const ok = l.done_h >= need - 0.01;
@@ -328,6 +345,7 @@ EM.pages.plan = {
           <li><b>Solar forecast</b>: the house uses Solcast. The shed uses two things: Forecast.Solar for its own panels, and Solcast's house forecast scaled hour by hour to what the shed actually makes (Solcast's weather is better, and it has months of history to learn from). They're blended by how accurate each has been; you can see the scores in Settings → Solar & forecast.</li>
           <li><b>Your usual use</b> is what the house normally draws at each hour (the typical value over the last two weeks), not counting the hot water and pool.${plan.summary && !plan.summary.baseline_ready ? " It's still being worked out, so a flat 400 W is used for now." : ""}</li>
           <li><b>Loads are planned the way Energy Manager runs them</b>: each starts as soon as there's enough spare solar, highest priority first. Whatever solar can't cover runs from the grid as late as possible before its deadline.</li>
+          <li><b>Hot water with its own meter</b> is planned as one typical reheat (the median of what the element used each day over the last week), and its minimum is the tank hot by the deadline: the thermostat cut out today and it hasn't been used since. Every run ends when the thermostat cuts out. On a day the forecast can't cover, it pre-heats at least 80% of a reheat at off-peak, finishing at 6 am.</li>
           <li>Solar isn't quite free: using it means not selling it for ${fmtPrice(plan.slots[0]?.export_c)}.</li>
           <li>It's a forecast. On the day, Energy Manager decides every 10 seconds from the live meter, so clouds and the air-con will move things around.</li>
         </ul>
