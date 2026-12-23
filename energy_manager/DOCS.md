@@ -41,6 +41,8 @@ The element is metered by a Shelly EM Gen4 at the tank (CT on the element, DS18B
 
 **Metered everywhere.** Wherever the app needs a load's energy (the Today and History breakdown, the planner's baseline of house use, the plan's run lengths, the reheat estimate) it uses the load's own meter, and the power that meter has learned the element really draws. Run time × power is only used for the hours before the meter was fitted. The Today page's Managed loads timeline shows when the element was actually heating, separate from when its relay was on.
 
+**Reheat band.** Once the tank is hot the relay is switched off and stays off until the top of the tank has been under 55 °C for 5 minutes, so small draws don't bring the element on each time. From 12:00 it tops up once so it's full for the evening (solar first, grid by the deadline if needed).
+
 **Alerts.** Set Settings → Site → Send alerts to (a notify action). The hot water raises: relay on, no draw and the tank cold; drawing with the relay off; over 75 °C; not hot for 7 days; meter or probe offline. `sensor.energy_manager_alerts` counts what's active.
 
 **Heat loss.** Overnight cooling of the top of the tank, with the tank size set, gives the standing loss in watts and today's hot water use.

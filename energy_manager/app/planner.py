@@ -152,7 +152,13 @@ class Planner:
             # "Hot by the deadline": plan a typical reheat, less what it has heated today
             need_h = round(hw.refill_h(self.engine, cfg), 2)
             if st:
-                runtime_h = need_h if hw.hot_met(self.engine, now, st) else min(st.heat_s_today / 3600, need_h)
+                cut = st.dt("last_cutout")
+                if hw.hot_met(self.engine, now, st, cfg):
+                    runtime_h = need_h
+                elif cut and cut.date() == now.date():
+                    runtime_h = max(need_h - 0.5, 0.0)  # hot earlier today: a top-up, not a reheat
+                else:
+                    runtime_h = min(st.heat_s_today / 3600, need_h)
         elif st:
             runtime_h = (st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s) / 3600
         power = self.engine.typical_power_w(cfg)
@@ -179,7 +185,8 @@ class Planner:
                 entry.update({"mode": "hot", "refill_kwh": kwh_need, "refill_basis": basis,
                               "power_w": round(power)})
                 if offset == 0 and st:
-                    entry.update({"met": hw.hot_met(self.engine, now, st), "last_cutout": st.last_cutout,
+                    entry.update({"met": hw.hot_met(self.engine, now, st, cfg), "last_cutout": st.last_cutout,
+                                  "topup": bool(st.last_cutout and st.dt("last_cutout").date() == now.date()),
                                   "used_since": st.demand_since,
                                   "heat_h": round(st.heat_s_today / 3600, 2),
                                   "kwh_today": round((self.engine.today.load_kwh if self.engine.today else {})

@@ -86,6 +86,7 @@ class LoadState:
     last_cutout: str | None = None    # the thermostat last cut out (tank hot)
     cutout_temp: float | None = None  # top of the tank then
     demand_since: bool = False        # used since that cut-out: needs heat again
+    cool_since: str | None = None     # top of the tank under reheat_below_c since
     heat_s_today: float = 0.0         # time the element really drew today
     power_w: float | None = None      # what the load really draws when running, learned from its meter
     meter_seen: str | None = None
@@ -572,6 +573,18 @@ class Engine:
         return (f"Off-peak pre-heat at {self.tariff.import_c(now):g}c: today's solar looks short, "
                 f"{self._amount(cfg, st.preheat_s)} of up to {self._amount(cfg, st.preheat_target_s)}")
 
+    def _hot_hold_reason(self, now: datetime, cfg: dict, st: LoadState) -> str:
+        temp = self.ha.number(cfg.get("temp_sensor")) if cfg.get("temp_sensor") else None
+        below = hw.reheat_below(cfg)
+        after = hw.topup_time(self, now, cfg)
+        parts = [f"Tank hot{f' ({temp:.0f} °C at the top)' if temp is not None else ''}, "
+                 f"thermostat cut out {_fmt(st.dt('last_cutout'))}"]
+        parts.append(f"off until the top drops below {below:g} °C" if below is not None and temp is not None
+                     else "off until hot water is used")
+        if after and now < after:
+            parts.append(f"or the afternoon top-up from {cfg.get('topup_after')}")
+        return ". ".join(parts[:1]) + ": " + " ".join(parts[1:])
+
     def _amount(self, cfg: dict, seconds: float) -> str:
         """How much heating: kWh for metered hot water ("hot" mode), hours otherwise."""
         if hw.hot_mode(cfg) and cfg.get("power_sensor"):
@@ -719,7 +732,7 @@ class Engine:
     def _guarantee_hot(self, now: datetime, cfg: dict, st: LoadState) -> tuple[bool, str, datetime | None]:
         """Daily minimum as "hot by the deadline": the thermostat has cut out today and nothing
         since says it has been used. Whatever it takes; the thermostat ends each run."""
-        if hw.hot_met(self, now, st):
+        if hw.hot_met(self, now, st, cfg):
             st.guarantee_latched = False
             return False, "", None
         today = now.date().isoformat()
@@ -728,8 +741,14 @@ class Engine:
             return (True, check, None) if check else (False, "", None)
         deadline_txt = cfg.get("deadline", "15:00")
         deadline = _hhmm(now.date(), deadline_txt, self.tz)
-        # Leave time for what it usually takes to reheat, less what it has heated today
-        remaining_s = max(hw.refill_h(self, cfg) * 3600 - st.heat_s_today, 900)
+        # Leave time for what it usually takes to reheat, less what it has heated today. If it was
+        # hot earlier today it only needs topping up: half an hour before the deadline is plenty
+        # (the thermostat ends it; it carries on past the deadline if it has to)
+        cut = st.dt("last_cutout")
+        if cut and cut.date() == now.date():
+            remaining_s = 1800.0
+        else:
+            remaining_s = max(hw.refill_h(self, cfg) * 3600 - st.heat_s_today, 900)
         latest_start = deadline - timedelta(seconds=remaining_s)
         used = " (used since it was last hot)" if st.demand_since else ""
         if now >= deadline:
@@ -802,6 +821,12 @@ class Engine:
                     if protected:
                         forced[cfg["id"]] = True
                         self._set(now, cfg, st, True, why, "protected")
+                    elif hw.hot_mode(cfg) and self._measured_w(cfg) is not None \
+                            and hw.hot_met(self, now, st, cfg):
+                        # Tank hot: relay off and stays off (so the spare goes to the car and pool)
+                        # until the top drops below the reheat point or the afternoon top-up
+                        forced[cfg["id"]] = False
+                        self._set(now, cfg, st, False, self._hot_hold_reason(now, cfg, st), "hot")
             if forced.get(cfg["id"]):
                 remaining -= self._load_power(cfg, st, True)
                 remaining_avg -= self._load_power(cfg, st, True)
@@ -1541,7 +1566,12 @@ class Engine:
         kwh, basis = hw.refill_kwh(self, cfg)
         return {"hot": {
             "mode": cfg.get("min_mode", "hours"),
-            "met": hw.hot_met(self, now, st),
+            "met": hw.hot_met(self, now, st, cfg),
+            "reheat_below_c": hw.reheat_below(cfg),
+            "topup_after": cfg.get("topup_after"),
+            "topup_due": bool(hw.topup_time(self, now, cfg) and now >= hw.topup_time(self, now, cfg)
+                              and st.last_cutout and st.dt("last_cutout") < hw.topup_time(self, now, cfg)
+                              and not st.demand_since),
             "last_cutout": st.last_cutout, "cutout_c": st.cutout_temp, "used_since": st.demand_since,
             "heat_h_today": round(st.heat_s_today / 3600, 2),
             "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),

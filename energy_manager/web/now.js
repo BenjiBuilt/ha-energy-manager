@@ -10,7 +10,7 @@ const MODE_LABELS = { auto: "Auto", on: "On", off: "Off", boost: "Boost" };
 const CAR_MODES = { off: "Off", solar: "Solar only", solar_min: "Smart", fast: "Fast" };
 const STATUS = {
   running: ["Running", "good"], waiting: ["Waiting", ""], protected: ["Guarantee", "warn"], off: ["Off hours", ""],
-  manual: ["Manual", "accent"], unavailable: ["Unavailable", "bad"], idle: ["Idle", ""],
+  manual: ["Manual", "accent"], unavailable: ["Unavailable", "bad"], idle: ["Idle", ""], hot: ["Hot", "good"],
 };
 
 // small client cache so slower data isn't refetched every 5 s
@@ -245,7 +245,7 @@ function loadTile(l, shadow) {
       ${ringSvg}
       <div class="tile-text">
         <div class="tile-reason">${esc(l.reason)}</div>
-        ${hotMode ? `<div class="tile-meta">${l.hot.met ? `<span class="agree">Hot for today</span> · thermostat cut out ${EM.time(l.hot.last_cutout)}` : `${l.hot.used_since ? `Used since it was hot at ${EM.time(l.hot.last_cutout)}. ` : "Not hot yet today. "}Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if solar falls short` : ""}`}</div>`
+        ${hotMode ? `<div class="tile-meta">${l.hot.met ? `<span class="agree">Hot</span> · cut out ${EM.time(l.hot.last_cutout)}${l.hot.reheat_below_c ? ` · reheats below ${l.hot.reheat_below_c}°C` : ""}${l.hot.topup_after && l.hot.last_cutout && new Date() < topupAt(l.hot.topup_after) ? ` or at the ${esc(l.hot.topup_after)} top-up` : ""}` : l.hot.topup_due ? `Afternoon top-up: on the next spare solar${l.latest_start ? `, grid from ${EM.time(l.latest_start)} if none` : ""}` : `${l.hot.used_since ? `Top below ${l.hot.reheat_below_c ?? "its reheat point"}°C: reheating. ` : "Not hot yet today. "}Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if solar falls short` : ""}`}</div>`
           : need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
         ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
         ${l.hot ? hotMeta(l.hot) : ""}
@@ -254,6 +254,12 @@ function loadTile(l, shadow) {
     </div>
     ${modeSeg(l.id, l.mode, boosting, MODE_LABELS)}
   </div>`;
+}
+
+function topupAt(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  const d = new Date(); d.setHours(h, m, 0, 0);
+  return d;
 }
 
 // The metered tank's dial: the top-of-tank temperature against its reading when the thermostat

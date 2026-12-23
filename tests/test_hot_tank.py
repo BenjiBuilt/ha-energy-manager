@@ -64,7 +64,9 @@ async def test_use_after_hot_needs_heat_again(tmp_path):
     from app import hotwater as hw
     assert hw.hot_met(h.engine, h.time, st) and st.cutout_temp == 58.0
     h.temp_c = 54.5  # someone had a long shower
-    await h.run(20)
+    await h.run(60)
+    assert not st.demand_since  # a dip under 55 °C has to last 5 minutes
+    await h.run(300)
     assert st.demand_since and not hw.hot_met(h.engine, h.time, st)
     assert any(r["action"] == "demand" for r in h.engine.log)
 
@@ -143,3 +145,42 @@ async def test_overnight_loss(tmp_path):
     assert ex["loss_c_h"] == pytest.approx(0.5, abs=0.05)
     assert ex["loss_w"] == pytest.approx(183, abs=20)
     assert st.night_seg is None
+
+
+async def test_hot_tank_relay_stays_off_for_small_draws(tmp_path):
+    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T08:00:00")
+    _hot_mode(h)
+    h.temp_c = 60.0
+    h.solar_w = 9000
+    await h.run(300)
+    assert h.ha.state(HWS) == "on"
+    h.hws_draws = False  # thermostat cuts out
+    await h.run(60)
+    st = h.load("hot_water")
+    assert h.ha.state(HWS) == "off" and st.status == "hot"  # released: the spare goes elsewhere
+    h.hws_draws = True   # someone washes their hands: thermostat would close
+    h.temp_c = 58.5      # the top barely moves
+    await h.run(1200)
+    assert h.ha.state(HWS) == "off"  # still plenty of solar, but it stays off
+    h.temp_c = 54.0      # a long shower
+    await h.run(400)
+    assert h.ha.state(HWS) == "on"  # now it reheats on the spare solar
+
+
+async def test_afternoon_top_up_once(tmp_path):
+    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T11:50:00")
+    _hot_mode(h)
+    from app.engine import LoadState
+    st = h.engine.loads.setdefault("hot_water", LoadState(id="hot_water"))
+    st.last_cutout, st.cutout_temp = "2026-12-16T08:30:00+10:00", 61.0
+    h.temp_c = 59.0
+    h.solar_w = 9000
+    await h.run(300)
+    assert h.ha.state(HWS) == "off"  # hot, before the top-up time
+    await h.run(600)  # past 12:00
+    assert h.ha.state(HWS) == "on"   # afternoon top-up on solar
+    h.hws_draws = False
+    await h.run(60)
+    assert h.ha.state(HWS) == "off" and st.status == "hot"
+    await h.run(1800)
+    assert h.ha.state(HWS) == "off"  # only once

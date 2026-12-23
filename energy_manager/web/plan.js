@@ -39,7 +39,9 @@ function hotVerdict(l, over) {
   const name = `<b>${esc(l.name)}</b>`;
   const kwh = (h) => `${(h * l.power_w / 1000).toFixed(1)} kWh`;
   const reheat = `a reheat is about ${l.refill_kwh} kWh`;
-  if (l.met) return { tone: "good", icon: "✓", text: `${name} is hot for today: the thermostat cut out at ${EM.time(l.last_cutout)}${l.preheat_done_h ? ` after an off-peak pre-heat of ${kwh(l.preheat_done_h)}` : ""}. If it's used, it reheats on spare solar` };
+  const cfg = EM.state.settings.loads.find((x) => x.id === l.load) || {};
+  if (l.met) return { tone: "good", icon: "✓", text: `${name} is hot: the thermostat cut out at ${EM.time(l.last_cutout)}${l.preheat_done_h ? ` after an off-peak pre-heat of ${kwh(l.preheat_done_h)}` : ""}. It stays off until the top of the tank drops below ${cfg.reheat_below_c ?? "its reheat point"} °C${cfg.topup_after ? `, then tops up once from ${esc(cfg.topup_after)} for the evening` : ""}` };
+  if (l.topup && l.status === "solar") return { tone: "good", icon: "☀", text: `${name} tops up on solar this afternoon, about ${listSpans(l.blocks.filter((b) => b.source === "solar"))}, so it's full for the evening. The thermostat ends it` };
   if (over || l.status === "done") return { tone: "warn", icon: "!", text: `${name} didn't reach the thermostat today${l.kwh_today ? ` (${l.kwh_today.toFixed(1)} kWh heated)` : ""}` };
   const solar = l.blocks.filter((b) => b.source === "solar");
   const grid = l.blocks.filter((b) => b.source === "grid");

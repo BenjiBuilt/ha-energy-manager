@@ -38,10 +38,29 @@ def extra(engine: "Engine", load_id: str) -> dict[str, Any]:
     return engine.today.load_extra.setdefault(load_id, {})
 
 
-def hot_met(engine: "Engine", now: datetime, st: "LoadState") -> bool:
-    """Hot for today: the thermostat cut out today and nothing since says it has been used."""
+def hot_met(engine: "Engine", now: datetime, st: "LoadState", cfg: dict | None = None) -> bool:
+    """Hot for now: the thermostat cut out today and the top of the tank hasn't dropped below
+    reheat_below_c since (or, without a probe, the element hasn't drawn again). From topup_after
+    (12:00) it also needs a cut-out since then: one afternoon top-up so it's full for the evening.
+
+    While this holds the relay stays off, so small draws don't bring the element on each time."""
     cut = st.dt("last_cutout")
-    return bool(cut and cut.date() == now.date() and not st.demand_since)
+    if not cut or cut.date() != now.date() or st.demand_since:
+        return False
+    after = topup_time(engine, now, cfg)
+    return not (after and now >= after and cut < after)
+
+
+def topup_time(engine: "Engine", now: datetime, cfg: dict | None) -> datetime | None:
+    if not cfg or not cfg.get("topup_after"):
+        return None
+    from .engine import _hhmm
+    return _hhmm(now.date(), cfg["topup_after"], engine.tz)
+
+
+def reheat_below(cfg: dict) -> float | None:
+    value = cfg.get("reheat_below_c")
+    return float(value) if value not in (None, "") else None
 
 
 def refill_kwh(engine: "Engine", cfg: dict) -> tuple[float, str]:
@@ -99,7 +118,18 @@ def watch(engine: "Engine", now: datetime, cfg: dict, st: "LoadState", dt_s: flo
         st.temp_seen = now.isoformat()
         ex["max_c"] = max(ex.get("max_c", temp), temp)
         ex["min_c"] = min(ex.get("min_c", temp), temp)
-        if st.cutout_temp is not None and temp <= st.cutout_temp - float(cfg.get("temp_drop_c", 3)):
+        below = reheat_below(cfg)
+        if below is not None:
+            # Reheat band: only once the top has stayed under reheat_below_c (a draw cools the
+            # outlet for a moment; the element shouldn't come on for every tap)
+            if temp < below:
+                st.cool_since = st.cool_since or now.isoformat()
+                if (now - datetime.fromisoformat(st.cool_since)).total_seconds() >= float(cfg.get("reheat_hold_s", 300)):
+                    on_draw(engine, now, cfg, st, f"Top of the tank under {below:g} °C ({temp:.1f} °C) for "
+                            f"{int(float(cfg.get('reheat_hold_s', 300)) // 60)} min: time to reheat")
+            else:
+                st.cool_since = None
+        elif st.cutout_temp is not None and temp <= st.cutout_temp - float(cfg.get("temp_drop_c", 3)):
             on_draw(engine, now, cfg, st, f"Top of the tank down to {temp:.1f} °C from {st.cutout_temp:.1f} °C "
                     "when it was last hot: hot water used, it needs heat again")
         _night(engine, now, cfg, st, temp)
@@ -107,7 +137,7 @@ def watch(engine: "Engine", now: datetime, cfg: dict, st: "LoadState", dt_s: flo
     if hot_mode(cfg) and "hot_at_deadline" not in ex:
         from .engine import _hhmm
         if now >= _hhmm(now.date(), cfg.get("deadline", "15:00"), engine.tz):
-            ex["hot_at_deadline"] = hot_met(engine, now, st)
+            ex["hot_at_deadline"] = hot_met(engine, now, st, cfg)
     ex["heat_h"] = round(st.heat_s_today / 3600, 2)
     _alerts(engine, now, cfg, st, measured, temp)
 

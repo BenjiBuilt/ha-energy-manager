@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0
+
+Fewer hot water on/off events.
+
+- **Reheat band:** once the thermostat has cut out (tank hot), Energy Manager switches the relay off and keeps it off, so a tap or a short shower no longer brings the 3.6 kW element on (and takes the car's spare solar) each time. It reheats only when the top of the tank has been below **55 °C** for **5 minutes** (Settings → Loads: Reheat when the top drops below / for at least). Without a probe it falls back to the old "used since it was hot" rule.
+- **Afternoon top-up:** from **12:00** it tops the tank up once, on spare solar if there is any, so it's full for the evening (Settings: Afternoon top-up from; empty = none). If there's no solar, the grid backup starts half an hour before the 15:00 deadline and the thermostat ends it.
+- **Status "Hot"** on the tile, plan and HA sensor while it's holding off; the reason says until when.
+- Plan: a tank that was hot earlier today is planned as a top-up, not a full reheat.
+
 ## 0.12.3
 
 No more hours for the metered hot water, anywhere.

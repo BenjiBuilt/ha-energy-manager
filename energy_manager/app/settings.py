@@ -114,7 +114,12 @@ DEFAULTS: dict[str, Any] = {
             "min_mode": "hours",
             "preheat_fraction": 0.8,   # on a poor-solar day, pre-heat at least this much of a reheat
             "tank_litres": None,       # turns the overnight cooling into watts of heat loss
-            "temp_drop_c": 3,          # top of tank this far under its last hot reading = used
+            "temp_drop_c": 3,          # without reheat_below_c: top this far under its last hot reading = used
+            # Reheat band (hot mode, with a probe): once hot, the relay stays off until the top of the
+            # tank has been below this for reheat_hold_s, so small draws don't restart the element
+            "reheat_below_c": 55,
+            "reheat_hold_s": 300,
+            "topup_after": "12:00",    # one afternoon top-up so it's full for the evening (None = no)
             "cold_c": 45,              # alert: relay on, no draw and the top below this
             "max_c": 75,               # alert: top above this
             "infer_thermostat": True,
