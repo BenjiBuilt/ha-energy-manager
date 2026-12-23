@@ -37,17 +37,18 @@ function headline(day, loads, when) {
 // Hot water with its own meter: the minimum is "hot by the deadline", not hours of run time
 function hotVerdict(l, over) {
   const name = `<b>${esc(l.name)}</b>`;
-  const reheat = `a reheat is about ${l.refill_kwh} kWh (${hoursText(l.need_h)} at ${(l.power_w / 1000).toFixed(2)} kW)`;
-  if (l.met) return { tone: "good", icon: "✓", text: `${name} is hot for today: the thermostat cut out at ${EM.time(l.last_cutout)}${l.preheat_done_h ? `, after ${fmtH(l.preheat_done_h)} of off-peak pre-heat` : ""}. If it's used, it reheats on spare solar` };
-  if (over || l.status === "done") return { tone: "warn", icon: "!", text: `${name} didn't reach the thermostat today${l.heat_h ? ` (heated ${fmtH(l.heat_h)})` : ""}` };
+  const kwh = (h) => `${(h * l.power_w / 1000).toFixed(1)} kWh`;
+  const reheat = `a reheat is about ${l.refill_kwh} kWh`;
+  if (l.met) return { tone: "good", icon: "✓", text: `${name} is hot for today: the thermostat cut out at ${EM.time(l.last_cutout)}${l.preheat_done_h ? ` after an off-peak pre-heat of ${kwh(l.preheat_done_h)}` : ""}. If it's used, it reheats on spare solar` };
+  if (over || l.status === "done") return { tone: "warn", icon: "!", text: `${name} didn't reach the thermostat today${l.kwh_today ? ` (${l.kwh_today.toFixed(1)} kWh heated)` : ""}` };
   const solar = l.blocks.filter((b) => b.source === "solar");
   const grid = l.blocks.filter((b) => b.source === "grid");
-  const used = l.used_since ? " It's been used since it was last hot." : "";
-  const heated = l.heat_h > 0.05 ? ` (heated ${fmtH(l.heat_h)} so far)` : "";
+  const used = l.used_since ? ` It's been used since it was hot at ${EM.time(l.last_cutout)}.` : "";
+  const heated = l.kwh_today > 0.05 ? ` (${l.kwh_today.toFixed(1)} kWh heated so far)` : "";
   if (l.status === "solar") return { tone: "good", icon: "☀", text: `${name} should get hot on solar, about ${listSpans(solar)}${heated}. The thermostat ends it; ${reheat}.${used}` };
-  if (l.preheat) return { tone: "warn", icon: "🌙", text: `${name}: solar won't get it hot, so it pre-heats ${hoursText(l.grid_h)} overnight at off-peak (${listSpans(grid)}, about ${fmtC(l.grid_cost_c)}), at least ${Math.round(100 * (EM.state.settings.loads.find((x) => x.id === l.load)?.preheat_fraction ?? 0.8))}% of a reheat${l.solar_h > 0.05 ? `; solar does the rest (${listSpans(solar)})` : ""}. ${reheat}.${used}` };
-  if (l.status === "grid") return { tone: "warn", icon: "⚡", text: `${name}: ${l.solar_h > 0.05 ? `${hoursText(l.solar_h)} on solar${solar.length ? ` (${listSpans(solar)})` : ""}, then ` : ""}up to ${hoursText(l.grid_h)} from the grid ${listSpans(grid)} so it's hot by ${esc(l.deadline)}, about ${fmtC(l.grid_cost_c)}. The thermostat stops it sooner if the tank fills.${used}` };
-  return { tone: "bad", icon: "!", text: `${name} can't fit a reheat in its allowed hours: about ${fmtH(l.short_h)} short` };
+  if (l.preheat) return { tone: "warn", icon: "🌙", text: `${name}: solar won't get it hot, so it pre-heats ${kwh(l.grid_h)} overnight at off-peak (${listSpans(grid)}, about ${fmtC(l.grid_cost_c)}), at least ${Math.round(100 * (EM.state.settings.loads.find((x) => x.id === l.load)?.preheat_fraction ?? 0.8))}% of a reheat${l.solar_h > 0.05 ? `; solar does the rest (${listSpans(solar)})` : ""}. ${reheat[0].toUpperCase() + reheat.slice(1)}.${used}` };
+  if (l.status === "grid") return { tone: "warn", icon: "⚡", text: `${name}: ${l.solar_h > 0.05 ? `${kwh(l.solar_h)} on solar${solar.length ? ` (${listSpans(solar)})` : ""}, then ` : ""}up to ${kwh(l.grid_h)} from the grid ${listSpans(grid)} so it's hot by ${esc(l.deadline)}, about ${fmtC(l.grid_cost_c)}. The thermostat stops it sooner if the tank fills.${used}` };
+  return { tone: "bad", icon: "!", text: `${name} can't fit a reheat in its allowed hours` };
 }
 
 function verdict(l, over) {

@@ -40,13 +40,13 @@ async def test_hot_once_thermostat_cuts_out_today(tmp_path):
 
 
 async def test_deadline_heats_until_thermostat_when_not_hot(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T11:50:00")
-    _hot_mode(h)
+    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T11:20:00")
+    _hot_mode(h)  # 315 L tank: a reheat is about 12.8 kWh, 3.5 h at 3.7 kW -> latest start ~11:32
     h.settings.data["loads"][0]["noon_check"]["enabled"] = False
     h.solar_w = 0
     await h.run(120)
-    assert h.ha.state(HWS) == "off"  # 3 h reheat estimate: latest start 12:00
-    await h.run(600)
+    assert h.ha.state(HWS) == "off"
+    await h.run(1200)
     assert h.ha.state(HWS) == "on" and "Guarantee: not hot yet" in h.load("hot_water").reason
     h.hws_draws = False  # thermostat cuts out
     await h.run(400)
@@ -75,9 +75,11 @@ async def test_poor_forecast_preheats_80_percent_late(tmp_path):
     _plan(h, solar_h=1.0)  # solar covers 1 of 3 h
     await h.run(60)
     st = h.load("hot_water")
-    assert st.preheat_target_s == round(0.8 * 3.0 * 3600)  # 80% of a 3 h reheat beats the 2 h shortfall
+    from app import hotwater as hw
+    need = hw.refill_h(h.engine, h.settings.data["loads"][0])  # 315 L tank: ~3.5 h
+    assert st.preheat_target_s == round(0.8 * need * 3600)  # 80% of a reheat beats the 2 h shortfall
     assert h.ha.state(HWS) == "off"
-    h.time = h.time.replace(hour=3, minute=37)
+    h.time = h.time.replace(hour=3, minute=15)
     await h.run(60)
     assert h.ha.state(HWS) == "on" and "Off-peak pre-heat" in st.reason
     h.hws_draws = False

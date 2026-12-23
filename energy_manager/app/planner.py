@@ -182,6 +182,8 @@ class Planner:
                     entry.update({"met": hw.hot_met(self.engine, now, st), "last_cutout": st.last_cutout,
                                   "used_since": st.demand_since,
                                   "heat_h": round(st.heat_s_today / 3600, 2),
+                                  "kwh_today": round((self.engine.today.load_kwh if self.engine.today else {})
+                                                     .get(cfg["id"], 0.0), 2),
                                   "preheat_done_h": round(st.preheat_s / 3600, 2)
                                   if st.preheat_day == day.isoformat() else 0.0})
             if remaining <= 0:

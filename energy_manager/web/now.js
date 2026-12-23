@@ -221,15 +221,15 @@ function modeSeg(id, mode, boosting, modes) {
 
 function loadTile(l, shadow) {
   const boosting = !!l.boost_until;
-  // "hot" mode: the ring is heating time against a typical reheat, full once the tank is hot
+  // Metered hot water ("hot" mode) has no hours target: its dial is the tank itself
   const hotMode = l.hot && l.hot.mode === "hot";
-  const need = hotMode ? Math.round(10 * l.hot.refill_kwh / ((l.typical_power_w || l.rated_power_w || 3600) / 1000)) / 10 : (l.daily_min_h || 0);
-  const runtime = hotMode ? (l.hot.met ? need : Math.min(l.hot.heat_h_today, need * 0.99)) : (shadow ? l.runtime_virtual_h : l.runtime_actual_h);
+  const need = hotMode ? 0 : (l.daily_min_h || 0);
+  const runtime = shadow ? l.runtime_virtual_h : l.runtime_actual_h;
   const [statusText, statusTone] = STATUS[l.status] || [l.status, ""];
   const on = l.actual_on;
   const hot = l.tank_full_until && new Date(l.tank_full_until) > new Date();
   const drawing = on && l.heating !== false;
-  const ringSvg = need ? `<svg viewBox="0 0 96 96" class="tile-ring">
+  const ringSvg = hotMode ? tankDial(l) : need ? `<svg viewBox="0 0 96 96" class="tile-ring">
       ${ring(48, 48, 40, [{ v: hotMode ? runtime : l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
       ${shadow ? `<circle cx="48" cy="48" r="29" fill="none" stroke="var(--track)" stroke-width="4"/>${ring(48, 48, 29, [{ v: l.runtime_virtual_h, colour: "var(--shadow-tint)" }], need, 4).replace(/<circle[^>]*var\(--track\)[^>]*\/>/, "")}` : ""}
       <text x="48" y="48" text-anchor="middle" class="ring-val">${runtime >= need ? "✓" : runtime.toFixed(1)}</text>
@@ -245,7 +245,8 @@ function loadTile(l, shadow) {
       ${ringSvg}
       <div class="tile-text">
         <div class="tile-reason">${esc(l.reason)}</div>
-        ${need ? `<div class="tile-meta">${hotMode && l.hot.met ? `Hot for today` : runtime >= need && !hotMode ? `Daily ${need} h done` : hotMode ? `Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if needed` : ""}` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
+        ${hotMode ? `<div class="tile-meta">${l.hot.met ? `<span class="agree">Hot for today</span> · thermostat cut out ${EM.time(l.hot.last_cutout)}` : `${l.hot.used_since ? `Used since it was hot at ${EM.time(l.hot.last_cutout)}. ` : "Not hot yet today. "}Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if solar falls short` : ""}`}</div>`
+          : need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
         ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
         ${l.hot ? hotMeta(l.hot) : ""}
         ${shadow ? `<div class="tile-meta"><span class="key-dot" style="background:var(--home)"></span>Ran ${fmtH(l.runtime_actual_h)} <span class="key-dot" style="background:var(--shadow-tint)"></span>App ${fmtH(l.runtime_virtual_h)} · ${l.agree ? '<span class="agree">agrees now</span>' : `<span class="disagree">app says ${l.decision_on ? "on" : "off"}</span>`}</div>` : ""}
@@ -255,10 +256,24 @@ function loadTile(l, shadow) {
   </div>`;
 }
 
+// The metered tank's dial: the top-of-tank temperature against its reading when the thermostat
+// last cut out (full), from 30 °C. Without a probe: full when hot, empty when it needs heat.
+function tankDial(l) {
+  const h = l.hot, t = l.temp_c;
+  const full = h.cutout_c || 58, empty = 30;
+  const frac = h.met ? 1 : t !== null && t !== undefined ? Math.max(0, Math.min((t - empty) / (full - empty), 0.99)) : 0;
+  const drawing = l.actual_on && l.heating !== false && (l.power_w || 0) > 1000;
+  const colour = h.met ? "var(--good, #4caf50)" : drawing ? "var(--solar-1)" : "var(--home)";
+  const word = h.met ? "hot" : drawing ? "heating" : "needs heat";
+  const val = t !== null && t !== undefined ? `${Math.round(t)}°` : h.met ? "✓" : "–";
+  return `<svg viewBox="0 0 96 96" class="tile-ring">
+      ${ring(48, 48, 40, [{ v: frac, colour }], 1, 8)}
+      <text x="48" y="48" text-anchor="middle" class="ring-val">${val}</text>
+      <text x="48" y="63" text-anchor="middle" class="ring-sub">${word}</text></svg>`;
+}
+
 function hotMeta(h) {
   const parts = [];
-  if (h.mode === "hot") parts.push(h.met ? `<span class="agree">Hot since ${EM.time(h.last_cutout)}</span>`
-    : h.used_since ? "Used since it was hot: needs heat" : "Not hot yet today");
   if (h.loss_c_h !== null && h.loss_c_h !== undefined) parts.push(`Loses ${h.loss_c_h.toFixed(2)} °C/h${h.loss_w ? ` (~${h.loss_w} W)` : ""} overnight`);
   if (h.used_kwh_today !== undefined) parts.push(`${h.used_kwh_today.toFixed(1)} kWh of hot water used`);
   const alerts = (h.alerts || []).map((a) => `<div class="tile-meta disagree">⚠ ${esc(a)}</div>`).join("");

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.3
+
+No more hours for the metered hot water, anywhere.
+
+- **Now page dial:** the tank itself. The ring is the top-of-tank temperature from 30 °C up to its reading when the thermostat last cut out (full), the centre shows the temperature, and the label says hot / heating / needs heat. The line under it says "Hot for today · thermostat cut out 3:53 am", or that it's been used since and the time the grid backup would start.
+- **Plan page:** amounts in kWh (on solar, pre-heat, grid) instead of hours.
+- **Compare page:** the hot water column is "hot by 15:00 ✓/✗" for Energy Manager; the old rules' run hours are labelled as such.
+- **Decision log:** pre-heat and deadline-check amounts in kWh.
+- **Noon check (hot mode):** runs when today's plan says the afternoon's solar won't finish the reheat, not when fewer than 1.5 h have run.
+- **Reheat estimate before there's meter history:** a full reheat of the tank (litres × 35 °C), not 3 h of the element.
+- **HA sensor:** `runtime_today_h` and `daily_min_h` are dropped for the metered hot water; `heated_kwh_today` replaces `heating_h_today`.
+
 ## 0.12.2
 
 The hot water's meter and "hot by the deadline" carried through the rest of the app.

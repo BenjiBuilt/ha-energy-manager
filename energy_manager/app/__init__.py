@@ -1,3 +1,3 @@
 """Home Energy Manager: solar surplus and tariff-aware load control for Home Assistant."""
 
-__version__ = "0.12.2"
+__version__ = "0.12.3"

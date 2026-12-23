@@ -52,8 +52,12 @@ def refill_kwh(engine: "Engine", cfg: dict) -> tuple[float, str]:
     days = [v for v in days if v and v >= 1.0]
     if len(days) >= 3:
         return round(statistics.median(days), 2), f"median of the last {len(days)} days"
+    litres = float(cfg.get("tank_litres") or 0)
+    if litres:
+        # A full reheat of the tank from mains-cold (about 25 °C) to its thermostat (about 60 °C)
+        return round(litres * 35 * WATER_KWH_PER_L_C, 2), "a full reheat of the tank until there are 3 days of meter data"
     kw = (engine.typical_power_w(cfg) or 3600) / 1000
-    return round(float(cfg.get("daily_min_h") or 3) * kw, 2), "daily minimum until there's a week of data"
+    return round(float(cfg.get("daily_min_h") or 3) * kw, 2), "the old daily minimum until there are 3 days of meter data"
 
 
 def refill_h(engine: "Engine", cfg: dict) -> float:

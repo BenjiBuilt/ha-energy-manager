@@ -529,10 +529,10 @@ class Engine:
             elif hot and st.preheat_target_s >= 600 and self._offpeak_now(now):
                 kwh, basis = hw.refill_kwh(self, cfg)
                 self.record(now, cfg["id"], "preheat",
-                            f"Pre-heating up to {_hours(st.preheat_target_s)} at {price:g}c, finishing "
+                            f"Pre-heating up to {self._amount(cfg, st.preheat_target_s)} at {price:g}c, finishing "
                             f"at {cfg.get('preheat_end', '06:00')}: today's plan has spare solar for only "
-                            f"{max(hw.refill_h(self, cfg) - raw_short, 0):.1f} of the {hw.refill_h(self, cfg):.1f} h "
-                            f"a reheat takes (about {kwh:g} kWh, {basis}; forecast "
+                            f"{max(hw.refill_h(self, cfg) - raw_short, 0) * self.typical_power_w(cfg) / 1000:.1f} "
+                            f"of the {kwh:g} kWh a reheat takes ({basis}; forecast "
                             f"{self.forecaster.day_total_kwh(now.date())['total']:g} kWh). Stops early if the "
                             "thermostat cuts out", True)
             elif st.preheat_target_s >= 600 and self._offpeak_now(now):
@@ -558,7 +558,7 @@ class Engine:
             if not st.preheat_done:
                 st.preheat_target_s = 0.0  # it didn't get going: today runs as normal
             self.record(now, cfg["id"], "preheat",
-                        (f"Pre-heat done: {_hours(st.preheat_s)} at off-peak"
+                        (f"Pre-heat done: {self._amount(cfg, st.preheat_s)} at off-peak"
                          + (" (tank hot)" if tank_hot else "")
                          + ". Spare solar tops it up today; nothing is bought at peak for it")
                         if st.preheat_done else "Pre-heat window ended", None)
@@ -570,7 +570,22 @@ class Engine:
             # As late as possible, so the water is freshly hot when off-peak ends
             return ""
         return (f"Off-peak pre-heat at {self.tariff.import_c(now):g}c: today's solar looks short, "
-                f"{_hours(st.preheat_s)} of {_hours(st.preheat_target_s)}")
+                f"{self._amount(cfg, st.preheat_s)} of up to {self._amount(cfg, st.preheat_target_s)}")
+
+    def _amount(self, cfg: dict, seconds: float) -> str:
+        """How much heating: kWh for metered hot water ("hot" mode), hours otherwise."""
+        if hw.hot_mode(cfg) and cfg.get("power_sensor"):
+            return f"{seconds / 3600 * self.typical_power_w(cfg) / 1000:.1f} kWh"
+        return _hours(seconds)
+
+    def _plan_entry(self, cfg: dict) -> dict | None:
+        planner = getattr(self, "planner", None)
+        plan = getattr(planner, "plan", None) if planner else None
+        today = self.now().date().isoformat()
+        for entry in (plan or {}).get("loads", []):
+            if entry.get("load") == cfg["id"] and entry.get("day") == today:
+                return entry
+        return None
 
     def _preheat_short_h(self, cfg: dict) -> float | None:
         """Hours of the daily minimum today's forecast leaves short of solar (from the plan)."""
@@ -624,15 +639,15 @@ class Engine:
             st.topup_done = True
             cost = st.topup_s / 3600 * self._measured_or_rated(cfg) / 1000 * self.tariff.import_c(now)
             self.record(now, cfg["id"], "check",
-                        (f"Deadline check done: heated {int(st.topup_s // 60)} min at peak (about "
+                        (f"Deadline check done: heated {self._amount(cfg, st.topup_s)} at peak (about "
                          f"{cost:.0f}c) until the thermostat opened" if st.topup_s >= 60 else
                          "Deadline check done: the thermostat is open, the tank is hot. Nothing bought")
                         if judged else
-                        f"Deadline check stopped at the {max_h:g} h limit", st.actual_on)
+                        f"Deadline check stopped at its limit ({self._amount(cfg, max_h * 3600)})", st.actual_on)
             return ""
         if st.heating:
             return (f"Deadline check: hot water was used since the pre-heat, heating at peak until the "
-                    f"thermostat opens ({int(st.topup_s // 60)} of {int(max_h * 60)} min)")
+                    f"thermostat opens ({self._amount(cfg, st.topup_s)} of up to {self._amount(cfg, max_h * 3600)})")
         return "Deadline check: switched on to see if the tank needs heat"
 
     def _measured_or_rated(self, cfg: dict) -> float:
@@ -730,7 +745,9 @@ class Engine:
                 if not st.guarantee_latched:
                     remaining_fc = self.forecaster.summary()["remaining_today"]["total"] \
                         if self.forecaster.last_fetch else None
-                    behind = st.heat_s_today / 3600 < float(noon.get("progress_h", 1.5))
+                    # Behind = today's plan can't finish the reheat on the afternoon's solar
+                    entry = self._plan_entry(cfg)
+                    behind = entry is not None and entry.get("status") not in ("solar", "done")
                     poor = remaining_fc is not None and \
                         remaining_fc < float(noon.get("forecast_remaining_kwh", 15))
                     if behind or poor:
@@ -1527,6 +1544,7 @@ class Engine:
             "met": hw.hot_met(self, now, st),
             "last_cutout": st.last_cutout, "cutout_c": st.cutout_temp, "used_since": st.demand_since,
             "heat_h_today": round(st.heat_s_today / 3600, 2),
+            "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),
             "refill_kwh": kwh, "refill_basis": basis,
             "alerts": list(st.active_alerts.values()),
             "today": (self.today.load_extra.get(cfg["id"], {}) if self.today else {}),

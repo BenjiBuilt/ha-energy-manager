@@ -294,11 +294,16 @@ function shiftPeriod(period, day, n) {
 
 // ================================================================ OLD RULES vs LIVE
 // Temporary: while live, the old automations' rules run as a simulation next to the app
+const isHot = (l) => l.min_mode === "hot" && !!l.power_sensor;
+const hotCell = (v) => v === true ? '<span class="agree">✓</span>' : v === false ? '<span class="disagree">✗</span>' : "–";
+
 function compareCard(cmp, loads) {
   if (!cmp.enabled) return "";
   const hw = loads.find((l) => l.id === "hot_water");
   const rows = cmp.days.map((d) => {
-    const cells = loads.map((l) => `<td class="r">${((d.load_actual_s[l.id] || 0) / 3600).toFixed(1)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)}</td>`).join("");
+    const cells = loads.map((l) => isHot(l)
+      ? `<td class="r">${hotCell(((d.load_extra || {})[l.id] || {}).hot_at_deadline)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)} h</td>`
+      : `<td class="r">${((d.load_actual_s[l.id] || 0) / 3600).toFixed(1)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)}</td>`).join("");
     const kwh = hw ? (d.load_kwh || {})[hw.id] : null, gk = hw ? (d.load_grid_kwh || {})[hw.id] : null;
     const saving = d.virtual_cost_c - d.actual_cost_c;
     return `<tr><td>${EM.dayLabel(d.day)}${d.day === EM.today() ? " (so far)" : ""}</td>${cells}
@@ -310,11 +315,11 @@ function compareCard(cmp, loads) {
   }).join("");
   const total = cmp.days.reduce((a, d) => a + (d.virtual_cost_c - d.actual_cost_c), 0);
   return `<div class="card" style="margin-top:16px"><div class="card-head"><h2>Energy Manager against the old automations</h2></div>
-    <p class="muted" style="margin-top:0">The old hot water and pool rules (4.2 kW start, 3 h by 15:00 with the noon check, no off-peak pre-heat) keep running here as a simulation; nothing is switched by them. “EM” is what really happened. Grid and cost are the whole house, from the live meter, adjusted for what the old rules would have switched differently. Turn this off in Settings when you've seen enough.</p>
+    <p class="muted" style="margin-top:0">The old hot water and pool rules (4.2 kW start, 3 h of run time by 15:00 with the noon check, no off-peak pre-heat) keep running here as a simulation; nothing is switched by them. “EM” is what really happened: for the hot water that's whether the tank was hot by the deadline, which the old rules had no way to know, so theirs is shown as the hours they'd have had it switched on. Grid and cost are the whole house, from the live meter, adjusted for what the old rules would have switched differently. Turn this off in Settings when you've seen enough.</p>
     <div class="kpis">${EM.kpi("Days compared", String(cmp.days.length), "")}${EM.kpi("Energy Manager saved", `${total >= 0 ? "" : "−"}${fmtC(Math.abs(total))}`, "", "Against the old rules over these days")}</div>
     <div class="scroll"><table class="t">
-      <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)} h</th>`).join("")}<th class="r" rowspan="2">Hot water kWh</th><th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Export kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Saved</th></tr>
-      <tr>${loads.map(() => `<th class="r">EM</th><th class="r">Old</th>`).join("")}<th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th></tr></thead>
+      <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)}${isHot(l) ? "" : " h"}</th>`).join("")}<th class="r" rowspan="2">Hot water kWh</th><th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Export kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Saved</th></tr>
+      <tr>${loads.map((l) => isHot(l) ? `<th class="r">EM: hot by ${esc(l.deadline || "")}</th><th class="r">Old: on</th>` : `<th class="r">EM</th><th class="r">Old</th>`).join("")}<th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="20" class="empty">The first day of comparison will appear here.</td></tr>`}</tbody></table></div></div>`;
 }
 
