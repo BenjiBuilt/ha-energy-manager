@@ -64,12 +64,21 @@ EM.pages.car = {
     if (target && cp.need_kwh > 0) {
       need = `<div class="cn-big">${target.soc}% by ${esc(target.label)}</div>
         <div class="cn-sub">for ${esc(target.why)} · ${cp.need_kwh.toFixed(1)} kWh to go</div>
-        ${cp.start ? `<div class="cn-row"><span>Overnight top-up</span><b>${esc(EM.time(cp.start))} – ${esc(EM.time(cp.end))}</b><small>about ${fmtC(cp.cost_c)}</small></div>` : ""}
-        ${tesla && !cfg.tesla_grid_topups && !(target.kind === "trip") ? `<div class="small muted" style="margin-top:6px">Off-peak top-ups are done by ${esc(name)}'s own charging schedule while Energy Manager uses the Tesla connection.</div>` : ""}`;
+        ${cp.start && !(car.night && car.night.start) ? `<div class="cn-row"><span>Overnight top-up</span><b>${esc(EM.time(cp.start))} – ${esc(EM.time(cp.end))}</b><small>about ${fmtC(cp.cost_c)}</small></div>` : ""}
+        ${tesla && cfg.tesla_night_charge === false && !cfg.tesla_grid_topups && !(target.kind === "trip") ? `<div class="small muted" style="margin-top:6px">Off-peak top-ups are done by ${esc(name)}'s own charging schedule while Energy Manager uses the Tesla connection.</div>` : ""}`;
     } else if (target) {
       need = `<div class="cn-big">✓ Ready for ${esc(target.label)}</div><div class="cn-sub">${esc(name)} has the ${target.soc}% needed for ${esc(target.why)}. Anything more comes from spare solar.</div>`;
     } else {
       need = `<div class="cn-sub">No charging targets set. Add them in Settings → Car.</div>`;
+    }
+    const night = car.night || {};
+    if (night.start) {
+      const nightTo = night.done ? "done" : `up to ${Math.round(night.soc)}%`;
+      const nightSub = night.done ? (ts.night_note || `${esc(name)} is charged for tonight`)
+        : night.need_kwh === null || night.need_kwh === undefined ? `${fmtC(night.price_c)}/kWh`
+        : night.need_kwh <= 0 ? "already there"
+        : `${night.need_kwh.toFixed(1)} kWh, about ${fmtC(night.need_kwh / (cfg.efficiency || 0.9) * night.price_c)}${night.full_by_end ? `, done about ${esc(EM.time(night.finish))}` : `, ${esc(EM.time(night.end))} comes first`}`;
+      need += `<div class="cn-row" style="margin-top:8px"><span>Off-peak charge ${esc(EM.time(night.start))} – ${esc(EM.time(night.end))}</span><b>${nightTo}</b><small>${esc(nightSub)}</small></div>`;
     }
     if (cp.limit_warning) need += `<div class="tile-meta warn-text" style="margin-top:8px">${esc(cp.limit_warning)}</div>`;
     const week = (cp.upcoming || []).filter((r) => r.kind === "schedule").slice(0, 7);
@@ -85,7 +94,7 @@ EM.pages.car = {
         <div class="cn-row"><span>Last report from ${esc(name)}</span><b>${esc(ago(ent.charging_state?.updated))}</b><small>the car reports about every 10 min while awake</small></div>
         <div class="cn-row"><span>Car says</span><b>${esc(STATE_TEXT[ent.charging_state?.state] || ent.charging_state?.state || "–")}</b><small>${ent.current?.state ? `current set to ${esc(ent.current.state)} A` : ""}${limit ? ` · limit ${limit}%` : ""}</small></div>
       </div>
-      <p class="small muted" style="margin:10px 0 0">Temporary until the Sigenergy charger: Energy Manager sets ${esc(name)}'s own charge current through the Tesla app connection, slowly, to keep API use low. Off-peak hours are left to the car's own schedule.</p>`
+      <p class="small muted" style="margin:10px 0 0">Temporary until the Sigenergy charger: Energy Manager sets ${esc(name)}'s own charge current through the Tesla app connection, slowly, to keep API use low. ${cfg.tesla_night_charge === false ? "Off-peak hours are left to the car's own schedule." : "It also runs the overnight off-peak charge, and stops the charge the car starts by itself when it's plugged in (unless there's spare solar or it's off-peak)."}</p>`
       : `<p class="muted">${cfg.control === "ocpp" ? "Controlled through the charger (OCPP)." : "Watching only: nothing controls the charger yet."}</p>`;
 
     // ---- last 7 days summary

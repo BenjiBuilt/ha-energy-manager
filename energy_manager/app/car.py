@@ -103,7 +103,9 @@ class ChargePlan:
 
 
 def charger_w(cfg: dict) -> float:
-    return float(cfg.get("max_a", 32)) * float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
+    # Temporary Tesla control: the portable charger's current, not the future charger's
+    amps = (cfg.get("tesla_max_a") or 15) if cfg.get("control") == "tesla" else cfg.get("max_a", 32)
+    return float(amps) * float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
 
 
 def plan_charge(now: datetime, soc: float | None, cfg: dict, tariff) -> ChargePlan:

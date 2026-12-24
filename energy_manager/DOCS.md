@@ -89,9 +89,12 @@ Every change is a Tesla Fleet API command, which uses up the $10 monthly allowan
 - **Daily limits:** at most 40 commands and 4 starts. The last command is kept back so charging can always be stopped.
 - **Live:** it runs even while the rest of the app is in shadow mode.
 - **Hot water first:** while the old automations run the loads, it keeps back the hot water's start threshold until the hot water has had its daily minimum.
-- **Off-peak hours are left alone:** no commands are sent and the car's own charging schedule does the top-up, unless "tesla_grid_topups" is turned on. Fast mode and trip charges still start the car. When the car's schedule finishes, solar following picks up straight away.
-- **Overnight full current:** solar following can leave the car's current low (5–14 A). Once the car's own off-peak schedule starts charging, Energy Manager sets it back to full current (15 A) with one command. It waits until the car is charging, so it's awake and no wake-up is needed. It sends at most one command a night, and does this whatever the car's mode in Energy Manager.
-- **Hands off:** charging started from the car or the Tesla app is left alone. Charging stopped there isn't restarted for an hour.
+- **Overnight charge (the car's own schedule is off):** in Smart mode, Energy Manager starts the charge when off-peak begins (00:00 on Night Shift) at full current (15 A) and stops it when off-peak ends (06:00), or earlier once the car is full. It charges up to the car's own charge limit (set in the Tesla app), or to "Tesla: overnight, charge up to (%)" if that's set lower. A sleeping car is woken for the start. At most two starts a night; a charge stopped from the car or the Tesla app isn't restarted that night. Not in Solar only, Off or away from home. The car page shows tonight's window, the kWh to go and when it should finish.
+- **The car's own start at plug-in:** with no schedule, the car starts charging the moment it's plugged in. Energy Manager takes that charge over: it stops it straight away unless there's spare solar (then it follows solar) or it's off-peak (then it becomes the overnight charge). A charge started from the Tesla app after that is left alone. Use Fast mode to charge at peak.
+- **Peak top-ups:** if the off-peak hours can't reach the weekly minimum, Energy Manager doesn't top up at peak unless "tesla_grid_topups" is turned on. Fast mode and trip charges always charge.
+- **Overnight full current for someone else's charge:** if a charge started in the Tesla app runs into off-peak, Energy Manager sets it to full current (15 A), at most once a night.
+- **Back to the car's schedule:** turning off "Tesla: run the overnight off-peak charge" leaves off-peak to the car's own charging schedule again (no commands at night).
+- **Hands off:** charging started from the Tesla app is left alone. Charging stopped there isn't restarted for an hour (or that night, off-peak).
 
 The car only reports about every 10 minutes, so the app trusts the current it last set.
 

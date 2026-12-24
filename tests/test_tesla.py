@@ -245,8 +245,9 @@ async def test_a_cloudy_morning_uses_few_commands(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_overnight_top_up_is_left_to_the_cars_schedule(tmp_path):
+async def test_overnight_top_up_can_still_be_left_to_the_cars_schedule(tmp_path):
     h = TeslaHouse(tmp_path, "2026-12-17T00:10:00")
+    h.settings.data["car"]["tesla_night_charge"] = False
     h.ha.put("sensor.car_soc", 30)
     await h.run(600)
     assert tesla_calls(h) == []
@@ -271,6 +272,7 @@ def test_a_start_the_car_never_acts_on_is_noticed():
 @pytest.mark.asyncio
 async def test_cars_own_off_peak_charge_is_left_alone_then_solar_takes_over(tmp_path):
     h = TeslaHouse(tmp_path, "2026-12-17T00:00:00")
+    h.settings.data["car"]["tesla_night_charge"] = False
     h.settings.data["loads"][0]["mode"] = "off"
     h.settings.data["loads"][1]["mode"] = "off"
 
@@ -501,3 +503,171 @@ async def test_no_solar_start_while_the_hot_water_is_on_a_grid_backed_run(tmp_pa
     assert h.engine.loads["hot_water"].status == "protected"
     assert tesla_calls(h) == []
     assert "grid-backed" in h.engine.car.reason
+
+
+# ---- Energy Manager runs the overnight charge (the car's own schedule is off)
+
+def night_house(tmp_path, start, soc=61, limit=100):
+    h = TeslaHouse(tmp_path, start)
+    h.settings.data["loads"][0]["mode"] = "off"
+    h.settings.data["loads"][1]["mode"] = "off"
+    h.ha.put("sensor.car_soc", soc)
+    h.ha.put("number.car_limit", limit)
+    h.ha.put(TeslaHouse.CUR, 5)  # where solar following left it
+
+    def car_reports(state):
+        h.ha.put("sensor.car_charging", state)
+        h.ha.states["sensor.car_charging"]["last_reported"] = h.time.isoformat()
+    h.car_reports = car_reports
+    return h
+
+
+def switch_calls(h):
+    return [c[1] for c in tesla_calls(h) if c[0] == "switch"]
+
+
+@pytest.mark.asyncio
+async def test_off_peak_charge_starts_at_midnight_on_full_current_and_ends_at_six(tmp_path):
+    h = night_house(tmp_path, "2026-12-24T23:50:00")
+    await h.run(300)
+    assert tesla_calls(h) == []  # still peak
+    assert "Off-peak charge to 100% from 00:00" in h.engine.car.reason
+    await h.run(600)
+    assert tesla_calls(h) == [("number", "set_value", TeslaHouse.CUR, {"value": 15}),
+                              ("switch", "turn_on", TeslaHouse.SW, None)]
+    assert h.engine.car.source == "grid" and "Off-peak charge to 100%" in h.engine.car.reason
+    h.car_reports("charging")
+    await h.run(5 * 3600 + 50 * 60, step=60)  # to 05:55
+    assert switch_calls(h) == ["turn_on"]
+    await h.run(600, step=30)  # past 06:00
+    assert switch_calls(h) == ["turn_on", "turn_off"]
+    stop = [e for e in h.engine.log if e["reason"].startswith("Stopped")][-1]
+    assert "the grid charge is over" in stop["reason"]
+    assert stop["t"] < "2026-12-25T06:01"
+    assert h.engine.tesla.night_starts == 1
+
+
+@pytest.mark.asyncio
+async def test_off_peak_charge_ends_when_the_car_is_full_and_isnt_restarted(tmp_path):
+    h = night_house(tmp_path, "2026-12-25T00:00:00", soc=96)
+    await h.run(120)
+    assert switch_calls(h) == ["turn_on"]
+    h.car_reports("charging")
+    await h.run(3600, step=60)
+    # the car reaches its own limit and stops itself
+    h.ha.put("sensor.car_soc", 100)
+    h.ha.put(TeslaHouse.SW, "off")
+    h.car_reports("complete")
+    await h.run(4 * 3600, step=60)
+    assert switch_calls(h) == ["turn_on"]
+    assert h.engine.tesla.night_done
+    assert "Off-peak charge done" in h.engine.car.reason
+
+
+@pytest.mark.asyncio
+async def test_off_peak_charge_stops_at_a_lower_night_target(tmp_path):
+    h = night_house(tmp_path, "2026-12-25T00:00:00", soc=76)
+    h.settings.data["car"]["tesla_night_soc"] = 80
+    await h.run(120)
+    h.car_reports("charging")
+    await h.run(1800, step=60)
+    assert switch_calls(h) == ["turn_on"]
+    h.ha.put("sensor.car_soc", 80)
+    await h.run(120)
+    assert switch_calls(h) == ["turn_on", "turn_off"]
+    await h.run(3 * 3600, step=60)
+    assert switch_calls(h) == ["turn_on", "turn_off"]
+
+
+@pytest.mark.asyncio
+async def test_off_peak_charge_stopped_in_the_app_isnt_restarted_that_night(tmp_path):
+    h = night_house(tmp_path, "2026-12-25T00:00:00")
+    await h.run(120)
+    h.car_reports("charging")
+    await h.run(1800, step=60)
+    h.ha.put(TeslaHouse.SW, "off")
+    h.car_reports("stopped")
+    await h.run(5 * 3600, step=60)
+    assert switch_calls(h) == ["turn_on"]
+    assert "isn't restarted tonight" in h.engine.car.reason or h.engine.car.status == "manual"
+
+
+@pytest.mark.asyncio
+async def test_no_off_peak_charge_in_solar_only_mode_or_when_away(tmp_path):
+    h = night_house(tmp_path, "2026-12-25T00:00:00")
+    h.settings.data["car"]["mode"] = "solar"
+    await h.run(1800, step=60)
+    assert tesla_calls(h) == []
+    h.settings.data["car"]["mode"] = "solar_min"
+    h.ha.put("device_tracker.car", "not_home")
+    await h.run(1800, step=60)
+    assert tesla_calls(h) == []
+
+
+@pytest.mark.asyncio
+async def test_the_cars_own_start_at_plug_in_is_stopped_in_the_evening(tmp_path):
+    h = night_house(tmp_path, "2026-12-24T18:20:00")
+    h.ha.put("binary_sensor.car_plugged", "off")
+    h.ha.put("sensor.car_charging", "disconnected")
+    await h.run(60)
+    # plugged in: with no schedule the car starts charging straight away, at 5 A
+    h.ha.put("binary_sensor.car_plugged", "on")
+    h.ha.put(TeslaHouse.SW, "on")
+    h.car_reports("charging")
+    await h.run(60)
+    assert switch_calls(h) == ["turn_off"]
+    assert any("started charging by itself when plugged in" in e["reason"] for e in h.engine.log)
+    h.car_reports("stopped")
+    await h.run(600)
+    assert "Off-peak charge to 100% from 00:00" in h.engine.car.reason
+    # Laura starts it in the Tesla app: that's on purpose, so it's left alone
+    h.ha.put(TeslaHouse.SW, "on")
+    h.car_reports("charging")
+    await h.run(1800, step=60)
+    assert switch_calls(h) == ["turn_off"]
+    assert h.engine.car.status == "manual"
+
+
+@pytest.mark.asyncio
+async def test_the_cars_own_start_at_plug_in_carries_on_with_spare_solar(tmp_path):
+    h = night_house(tmp_path, "2026-12-24T11:00:00", soc=50)
+    h.solar_w = 6500
+    h.ha.put("binary_sensor.car_plugged", "off")
+    h.ha.put("sensor.car_charging", "disconnected")
+    await h.run(300)
+    h.ha.put("binary_sensor.car_plugged", "on")
+    h.ha.put(TeslaHouse.SW, "on")
+    h.car_reports("charging")
+    await h.run(300)
+    assert "turn_off" not in switch_calls(h)
+    assert h.ha.number(TeslaHouse.CUR) > 5  # turned up to follow the spare solar
+    assert h.engine.car.source == "solar"
+
+
+@pytest.mark.asyncio
+async def test_the_cars_own_start_at_plug_in_after_midnight_becomes_the_off_peak_charge(tmp_path):
+    h = night_house(tmp_path, "2026-12-25T01:00:00")
+    h.ha.put("binary_sensor.car_plugged", "off")
+    h.ha.put("sensor.car_charging", "disconnected")
+    await h.run(60)
+    h.ha.put("binary_sensor.car_plugged", "on")
+    h.ha.put(TeslaHouse.SW, "on")
+    h.car_reports("charging")
+    await h.run(120)
+    assert switch_calls(h) == []
+    assert ("number", "set_value", TeslaHouse.CUR, {"value": 15}) in tesla_calls(h)
+    assert h.engine.car.source == "grid"
+
+
+def test_a_home_assistant_restart_doesnt_look_like_a_plug_in():
+    st = tc.TeslaState(plugged=True)
+    now = at("2026-12-24T19:00")
+    tc.plug_seen(st, now, "unavailable")
+    tc.plug_seen(st, now + timedelta(seconds=30), "on")
+    assert st.plugged_at is None
+    tc.reconcile(st, now + timedelta(minutes=1), "charging", now + timedelta(minutes=1), 5)
+    assert st.hands_off.startswith(tc.EXTERNAL)
+    # and a first reading after Energy Manager starts isn't one either
+    st2 = tc.TeslaState()
+    tc.plug_seen(st2, now, "on")
+    assert st2.plugged_at is None

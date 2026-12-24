@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0
+
+Energy Manager runs Tessy's overnight charge (the car's own charging schedule is off). Temporary, like the rest of the Tesla control.
+
+- **Off-peak charge:** in Smart mode it starts the charge when off-peak begins (00:00) at 15 A, waking the car if needed, and stops it when off-peak ends (06:00) or once the car is full. It charges up to the car's own limit, or to "Tesla: overnight, charge up to (%)" if set lower. At most two starts a night; a charge stopped from the car or the Tesla app isn't restarted that night.
+- **The car's own start at plug-in:** with no schedule the car starts charging as soon as it's plugged in (24 Dec: 6:25 pm, at peak, left alone until "take over"). Energy Manager now takes that charge over and stops it straight away, unless there's spare solar (it follows solar) or it's off-peak (it becomes the overnight charge). A later start from the Tesla app is still left alone; Fast mode charges at peak.
+- **Grid charge ends promptly:** a grid charge (off-peak, Fast, trip) with no solar to carry on with stops straight away instead of after the 3-minute solar countdown.
+- **Stopped in the Tesla app** is now recognised when Home Assistant shows the charge switch off before the car's report (it used to look like a start that never happened, and was retried).
+- **Car page:** tonight's off-peak window, how far it charges, the kWh and cost, and when it should finish. Tile reasons say when the off-peak charge starts.
+- **Settings → Car:** "Tesla: run the overnight off-peak charge" (on) and "Tesla: overnight, charge up to (%)" (0 = the car's limit). Off leaves the night to the car's own schedule, as before.
+- **Plan:** the car's top-up hours are worked out at the portable charger's 15 A, not the future charger's 32 A.
+
 ## 0.13.0
 
 Fewer hot water on/off events.

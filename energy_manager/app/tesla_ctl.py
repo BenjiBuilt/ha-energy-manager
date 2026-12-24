@@ -18,6 +18,12 @@ moves slowly on purpose:
 - at most `max_commands` commands and `max_starts` starts a day. The last command
   is kept back so charging can always be stopped.
 
+Overnight (the car's own charging schedule is off) the engine asks for a grid charge
+through the off-peak hours, and the car starts charging by itself whenever it's
+plugged in: that start is taken over, so it's stopped unless there's spare solar
+or off-peak to carry on with. A start after that one is someone's choice (the
+Tesla app) and is left alone.
+
 The car only reports to Home Assistant about every 10 minutes, so the controller
 trusts its own last command for the current, and only believes the car about
 charging or not once its report is newer than that command.
@@ -26,7 +32,7 @@ charging or not once its report is newer than that command.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 DEFAULTS = {
@@ -52,16 +58,23 @@ DEFAULTS = {
     "tesla_max_commands": 40,
     "tesla_max_starts": 4,
     "tesla_buffer_w": 150,  # spare solar left unused, so small dips don't import
-    # Overnight top-ups stay with the car's own charging schedule unless this is on.
-    # Fast mode and trip charges still start it.
+    # Overnight Energy Manager starts the off-peak charge itself, up to this % (0 = the
+    # car's own charge limit), and stops it when off-peak ends. Off = leave the night
+    # to the car's own charging schedule.
+    "tesla_night_charge": True,
+    "tesla_night_soc": 0,
+    # Also top up at peak when the off-peak hours can't reach the weekly minimum.
+    # Fast mode and trip charges always can.
     "tesla_grid_topups": False,
     "tesla_wake": "button.front_yard_tessy_wake",
     "tesla_max_wakes": 6,
 }
 
 MISMATCH_S = 1200     # how long the car may take to show what we asked
+PLUGIN_S = 1200       # a charge first seen this soon after plugging in is the car's own start
 EXTERNAL = "Charging was started"
-EXTERNAL_MSG = ("Charging was started by the car's own schedule or the Tesla app, "
+STOPPED_MSG = "Charging was stopped from the car or the Tesla app: not restarting for an hour"
+EXTERNAL_MSG = ("Charging was started from the Tesla app (or the car's own schedule), "
                 "so it's left alone until it stops")
 COMMAND_COST = 0.001  # US$ per Fleet API command
 WAKE_COST = 0.02      # US$ per wake-up
@@ -93,6 +106,14 @@ class TeslaState:
     retry_at: str | None = None      # don't try commands again before this (car waking up)
     night_amps_day: str = ""         # date the overnight top-up was put back on full current
     night_amps_retry: str | None = None
+    source: str = ""                 # why it's charging: solar | grid | car (its own start at plug-in)
+    plugged: bool | None = None      # the plug as last seen
+    plugged_at: str | None = None    # when it was last seen being plugged in
+    plugin_handled: str | None = None  # the plug-in whose own start has been taken over
+    night: str = ""                  # the night (its date) the counts below are for
+    night_starts: int = 0            # off-peak starts that night
+    night_done: bool = False         # that night's off-peak charge is finished
+    night_note: str = ""             # why, when it isn't simply full
 
     def cost_usd(self) -> float:
         return round(self.commands * COMMAND_COST + self.wakes * WAKE_COST, 3)
@@ -133,6 +154,11 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
     # If it's still off a minute later, the start never happened.
     if st.on and not st.hands_off and switch_state == "off" and (_since(now, st.on_changed) or 0) > 60:
         st.on = False
+        if car_state == "stopped" and car_reported is not None and _newer_than_commands(st, car_reported):
+            # it did charge, and the car now says stopped: someone stopped it on purpose
+            st.on_changed = now.isoformat()
+            st.hands_off = STOPPED_MSG
+            return
     if number_amps is not None and (st.amps is None or (not st.on and st.amps != int(number_amps))):
         # while it's not charging, follow the car's setting (the app or plugging in can change it)
         st.amps = int(number_amps)
@@ -146,8 +172,7 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
             st.hands_off = ""
         return
     if known and charging and not st.on and (car_reported is None or _newer_than_commands(st, car_reported)):
-        st.on = True
-        st.hands_off = EXTERNAL_MSG
+        _charging_we_didnt_start(st, now)
         return
     # Home Assistant only hears about a change, so a car that never did what we asked
     # looks the same as one that hasn't reported yet. Give it two polls (20 min).
@@ -160,8 +185,7 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
                 st.hands_off = ("The car didn't start charging (it may be set to a schedule "
                                 "or already full): not trying again for an hour")
         else:
-            st.on = True
-            st.hands_off = EXTERNAL_MSG
+            _charging_we_didnt_start(st, now)
         return
     if car_reported is None or not _newer_than_commands(st, car_reported):
         return
@@ -169,7 +193,33 @@ def reconcile(st: TeslaState, now: datetime, car_state: str | None, car_reported
         st.on = False
         st.on_changed = now.isoformat()
         if car_state == "stopped":
-            st.hands_off = "Charging was stopped from the car or the Tesla app: not restarting for an hour"
+            st.hands_off = STOPPED_MSG
+
+
+def plug_seen(st: TeslaState, now: datetime, state: str | None) -> None:
+    """Note when the car is plugged in (only real on/off readings count, so a Home
+    Assistant restart doesn't look like a plug-in)."""
+    if state not in ("on", "off"):
+        return
+    plugged = state == "on"
+    if plugged and st.plugged is False:
+        st.plugged_at = now.isoformat()
+    st.plugged = plugged
+
+
+def _charging_we_didnt_start(st: TeslaState, now: datetime) -> None:
+    """With no schedule, the car starts charging the moment it's plugged in. That first
+    start is taken over (so it stops unless there's solar or off-peak); any later one
+    was started on purpose and is left alone."""
+    since_plug = _since(now, st.plugged_at)
+    if since_plug is not None and since_plug <= PLUGIN_S and st.plugin_handled != st.plugged_at:
+        st.on, st.source, st.hands_off = True, "car", ""
+        st.plugin_handled = st.plugged_at
+        long_ago = (now - timedelta(hours=1)).isoformat()
+        st.on_changed = st.amps_changed = long_ago  # free to act straight away
+        return
+    st.on = True
+    st.hands_off = EXTERNAL_MSG
 
 
 def _newer_than_commands(st: TeslaState, reported: datetime) -> bool:
@@ -202,6 +252,7 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
 
     # ---- not charging: start?
     if not st.on:
+        st.source = ""
         start_a = min_a if grid else max(min_a, int(cfg_get(cfg, "tesla_start_a")))
         if not grid and target >= start_a:
             late = str(cfg_get(cfg, "tesla_last_start") or "")
@@ -246,6 +297,7 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
             st.amps, st.amps_changed = target, now.isoformat()
         out.commands.append(Command("start", target, why))
         st.on, st.on_changed, st.starts = True, now.isoformat(), st.starts + 1
+        st.source = "grid" if grid else "solar"
         st.ok_since = st.short_since = st.low_since = None
         st.commands += len(out.commands)
         out.status, out.reason = "charging", why
@@ -259,11 +311,18 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
             st.short_since = now.isoformat()
         short_for = _since(now, st.short_since) or 0
         stop_s = 0 if not can_charge else float(cfg_get(cfg, "tesla_stop_s"))
+        # A grid charge that's over, or the car's own start at plug-in, has no solar run to
+        # ride out: stop it now rather than after the solar countdown.
+        if st.source == "car":
+            why = f"{why}: stopping the charge the car started by itself when plugged in"
+        elif st.source == "grid":
+            why = f"{why}: the grid charge is over"
         if (short_for >= stop_s and on_for >= float(cfg_get(cfg, "tesla_min_on_s"))) or not can_charge \
-                or left <= 1:
+                or left <= 1 or st.source in ("car", "grid"):
             out.commands.append(Command("stop", 0, why))
             st.on, st.on_changed = False, now.isoformat()
             st.short_since = None
+            st.source = ""
             st.commands += 1
             out.reason = why
             return out
@@ -272,6 +331,8 @@ def decide(st: TeslaState, now: datetime, cfg: dict, *, want_a: int, source: str
     else:
         st.short_since = None
         out.reason = why
+        if source in ("solar", "grid"):
+            st.source = source
 
     # ---- charging: change the current?
     out.status = "charging"
