@@ -126,7 +126,6 @@ class CarState:
     would_a: int = 0                 # what the engine would ask of a charger right now
     source: str = ""                 # solar | grid | "" for the current (or would-be) charge
     charge_plan: dict = field(default_factory=dict)
-    night: dict = field(default_factory=dict)  # tonight's off-peak charge (Tesla control)
 
 
 @dataclass
@@ -1055,7 +1054,6 @@ class Engine:
             now = self.now()
             tesla_ctl.plug_seen(ts, now, self.ha.state(cfg.get("plugged")))
             handled = ts.plugin_handled
-            was_external = ts.hands_off.startswith(tesla_ctl.EXTERNAL)
             reported = self.ha.last_updated(cfg.get("charging_state"))
             tesla_ctl.reconcile(ts, now, self.ha.state(cfg.get("charging_state")), reported,
                                 self.ha.number(tesla_ctl.cfg_get(cfg, "tesla_current")),
@@ -1069,12 +1067,6 @@ class Engine:
                 if ts.hands_off.startswith(tesla_ctl.EXTERNAL):
                     ts.hands_off = ""
             self._check_car_drawing(cfg)
-            if was_external and not ts.on and self._offpeak_now(now):
-                # A charge started in the Tesla app (or by the car's own schedule) has ended
-                # off-peak: whoever started it has had tonight's charge, so don't start another.
-                ts.night, ts.night_starts, ts.night_done = now.date().isoformat(), 0, True
-                ts.night_note = ("Off-peak: tonight's charge was started from the Tesla app (or the "
-                                 "car's own schedule) and has finished")
             car.charging_w = (ts.amps or 0) * self._car_volts(cfg) if ts.on else 0.0
 
     def _house_w(self) -> float | None:
@@ -1242,21 +1234,21 @@ class Engine:
             ts = self.tesla
             trip = (plan.target or {}).get("kind") == "trip"
             explicit = mode == "fast" or trip
-            night_charge = bool(tesla_ctl.cfg_get(cfg, "tesla_night_charge"))
-            night_on = mode == "solar_min" and night_charge
+            # Energy Manager does the overnight top-ups (the car's own schedule is off)
+            topups = bool(tesla_ctl.cfg_get(cfg, "tesla_night_charge"))
             grid_topups = bool(tesla_ctl.cfg_get(cfg, "tesla_grid_topups"))
             offpeak = self._offpeak_now(now)
             external = ts.hands_off.startswith(tesla_ctl.EXTERNAL)
-            car.night = self._tesla_night_info(now, cfg, max_a, volts) if night_on else {}
             if offpeak and external and here:
                 # someone else started this one: just make sure it's on full current
                 await self._tesla_night_amps(now, cfg)
             if not explicit:
-                if night_on and offpeak and here and not external:
-                    # Energy Manager runs the overnight charge (the car's own schedule is off)
-                    target, source, why = self._tesla_night(now, cfg, max_a, volts)
-                    car.would_a = target
-                elif not night_charge and offpeak and not grid_topups:
+                if topups:
+                    if source == "grid" and here and not external:
+                        # below the next minimum: top up in the plan's (cheapest) hours
+                        target, source, why = self._tesla_topup(now, cfg, plan, target, why)
+                        car.would_a = target
+                elif offpeak and not grid_topups:
                     # The off-peak top-up belongs to the car's own schedule. The one thing we
                     # do is put it back on full current, which solar following may have left low.
                     await self._tesla_night_amps(now, cfg)
@@ -1269,15 +1261,12 @@ class Engine:
                 elif source == "grid" and not grid_topups:
                     car.would_a = target
                     target, source = 0, ""
-                    why = (f"{why}. Peak top-ups are off: {car.night['text'].lower()}" if car.night.get("text")
-                           else f"{why}. Left to the car's own charging schedule")
-                elif night_on and here and not target and not offpeak and car.night.get("text"):
-                    why = f"{why}. {car.night['text']}"
+                    why = f"{why}. Left to the car's own charging schedule"
             ts.new_day(now)  # so yesterday's starts don't hide tonight's first one
             starts = ts.starts
             watts = await self._tesla_apply(now, cfg, target, source, why, here and mode != "off",
                                             shadow, volts)
-            if night_on and offpeak and source == "grid" and self.tesla.starts > starts:
+            if source == "grid" and self.tesla.starts > starts:
                 self.tesla.night_starts += 1
             return watts
 
@@ -1463,101 +1452,31 @@ class Engine:
             self.settings.save()
             self.record(now, "car", "trip_end", "Trip charge finished", self.car.soc)
 
-    def _offpeak_band(self, now: datetime) -> tuple[datetime | None, datetime | None]:
-        """Start and end of the off-peak band we're in, or the next one (within a day)."""
-        step = timedelta(minutes=15)
-        t0 = now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 15)
-        prices = [(t0 + step * i, self.tariff.import_c(t0 + step * i)) for i in range(97)]
-        cheapest = min(p for _, p in prices)
-        if max(p for _, p in prices) - cheapest <= 1.0:
-            return None, None
-        start = end = None
-        for t, p in prices:
-            cheap = p <= cheapest + 1e-6
-            if start is None and cheap:
-                start = max(t, now)
-            elif start is not None and not cheap:
-                end = t
-                break
-        return start, end
-
-    def _night_fill(self, cfg: dict) -> tuple[float, bool]:
-        """How full the off-peak charge makes the car, and whether the car's own limit ends it."""
-        limit = self.car.limit or 100.0
-        want = float(tesla_ctl.cfg_get(cfg, "tesla_night_soc") or 0)
-        fill = min(want, limit) if want > 0 else limit
-        return fill, fill >= limit - 0.5
-
-    def _tesla_night_info(self, now: datetime, cfg: dict, max_a: int, volts: float) -> dict:
-        """Tonight's off-peak charge, for the tiles and the car page."""
-        car, ts = self.car, self.tesla
-        start, end = self._offpeak_band(now)
-        if start is None:
-            return {}
-        fill, _ = self._night_fill(cfg)
-        eff = float(cfg.get("efficiency", 0.9)) or 0.9
-        need = max((fill - car.soc) / 100 * float(cfg.get("capacity_kwh", 60)), 0.0) if car.soc is not None else None
-        kw = max_a * volts / 1000
-        hours = (need / eff / kw) if need is not None and kw else None
-        done = ts.night == start.date().isoformat() and ts.night_done
-        finish = min(start + timedelta(hours=hours), end) if hours is not None and end else None
+    def _tesla_topup(self, now: datetime, cfg: dict, plan, target: int, why: str
+                     ) -> tuple[int, str, str]:
+        """A grid top-up to the next minimum (the weekly schedule or a trip), in the hours
+        the plan picked. At most two starts per minimum, and one stopped from the car or
+        the Tesla app isn't restarted before that minimum's deadline."""
+        ts = self.tesla
         name = cfg.get("name", "The car")
-        if start <= now:
-            text = f"Off-peak until {_fmt(end)}" if end else "Off-peak"
-        else:
-            text = f"Off-peak charge to {fill:.0f}% from {_fmt(start)}"
-        return {"soc": fill, "start": start.isoformat(), "end": end.isoformat() if end else None,
-                "need_kwh": round(need, 1) if need is not None else None,
-                "finish": finish.isoformat() if finish else None, "done": done,
-                "full_by_end": bool(hours is not None and end and start + timedelta(hours=hours) <= end),
-                "price_c": self.tariff.import_c(start), "name": name, "text": text}
-
-    def _tesla_night(self, now: datetime, cfg: dict, max_a: int, volts: float) -> tuple[int, str, str]:
-        """Off-peak, Energy Manager runs the overnight charge (the car's own schedule is
-        off): full current until the car reaches the night target. At most two starts a
-        night, and a charge stopped from the Tesla app isn't restarted until the next."""
-        car, ts = self.car, self.tesla
-        key = now.date().isoformat()
+        req = plan.target or {}
+        key = f"{req.get('deadline').isoformat() if req.get('deadline') else ''} {req.get('soc')}"
         if ts.night != key:
             ts.night, ts.night_starts, ts.night_done, ts.night_note = key, 0, False, ""
-        fill, stops_itself = self._night_fill(cfg)
-        name = cfg.get("name", "The car")
-        state = self.ha.state(cfg.get("charging_state") or "")
+        label = req.get("label", "")
         if ts.hands_off == tesla_ctl.STOPPED_MSG:
             ts.night_done = True
-            ts.night_note = (f"Off-peak: the charge was stopped from {name} or the Tesla app, "
-                             f"so it isn't restarted tonight")
-        if ts.night_done and ts.night_note:
-            return 0, "", ts.night_note
-        if ts.on:
-            if stops_itself or car.soc is None or car.soc < fill:
-                return max_a, "grid", self._night_why(now, cfg, fill, max_a, volts)
+            ts.night_note = (f"The top-up was stopped from {name} or the Tesla app, so it isn't "
+                             f"restarted before {label}")
+        elif not ts.on and ts.night_starts and self.ha.state(cfg.get("charging_state") or "") == "complete":
             ts.night_done = True
-            return 0, "", f"Off-peak charge done: {car.soc:.0f}% (charges up to {fill:.0f}%)"
-        if car.soc is not None and car.soc >= fill - 0.5:
+            ts.night_note = f"{name} says it's full (its own charge limit)"
+        elif not ts.on and ts.night_starts >= 2:
             ts.night_done = True
-        elif ts.night_starts and state == "complete":
-            ts.night_done = True  # the car says it's full
-        elif ts.night_starts >= 2:
-            ts.night_done = True
-            ts.night_note = f"Off-peak: started twice tonight and {name} stopped both times, so no more tries"
-            return 0, "", ts.night_note
+            ts.night_note = f"Started twice for {label} and {name} stopped both times, so no more tries"
         if ts.night_done:
-            soc = f"{car.soc:.0f}%" if car.soc is not None else "full"
-            return 0, "", f"Off-peak charge done: {soc} (charges up to {fill:.0f}%)"
-        return max_a, "grid", self._night_why(now, cfg, fill, max_a, volts)
-
-    def _night_why(self, now: datetime, cfg: dict, fill: float, max_a: int, volts: float) -> str:
-        info = self.car.night or {}
-        price = self.tariff.import_c(now)
-        text = f"Off-peak charge to {fill:.0f}% at {price:g}c"
-        if info.get("need_kwh") is not None:
-            text += f": {info['need_kwh']:.1f} kWh to go"
-            if info.get("finish") and info.get("full_by_end"):
-                text += f", done about {_fmt(datetime.fromisoformat(info['finish']))}"
-            elif info.get("end"):
-                text += f", until {_fmt(datetime.fromisoformat(info['end']))}"
-        return text
+            return 0, "", ts.night_note
+        return target, "grid", why
 
     async def _tesla_night_amps(self, now: datetime, cfg: dict) -> None:
         """Temporary (Tesla control): once the car's own overnight schedule has started

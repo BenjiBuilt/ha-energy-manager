@@ -18,11 +18,11 @@ moves slowly on purpose:
 - at most `max_commands` commands and `max_starts` starts a day. The last command
   is kept back so charging can always be stopped.
 
-Overnight (the car's own charging schedule is off) the engine asks for a grid charge
-through the off-peak hours, and the car starts charging by itself whenever it's
-plugged in: that start is taken over, so it's stopped unless there's spare solar
-or off-peak to carry on with. A start after that one is someone's choice (the
-Tesla app) and is left alone.
+With the car's own charging schedule off, the engine asks for a grid charge when the
+car is below its next minimum (the weekly schedule or a trip), in the cheapest hours
+before it. The car also starts charging by itself whenever it's plugged in: that start
+is taken over, so it's stopped unless there's spare solar or a top-up due to carry on
+with. A start after that one is someone's choice (the Tesla app) and is left alone.
 
 The car only reports to Home Assistant about every 10 minutes, so the controller
 trusts its own last command for the current, and only believes the car about
@@ -58,13 +58,12 @@ DEFAULTS = {
     "tesla_max_commands": 40,
     "tesla_max_starts": 4,
     "tesla_buffer_w": 150,  # spare solar left unused, so small dips don't import
-    # Overnight Energy Manager starts the off-peak charge itself, up to this % (0 = the
-    # car's own charge limit), and stops it when off-peak ends. Off = leave the night
-    # to the car's own charging schedule.
+    # Energy Manager does the top-ups to the weekly minimum (or a trip) itself, in the
+    # cheapest hours before it: off-peak first, dearer hours only if off-peak can't get
+    # there. Off = leave the night to the car's own charging schedule.
     "tesla_night_charge": True,
-    "tesla_night_soc": 0,
-    # Also top up at peak when the off-peak hours can't reach the weekly minimum.
-    # Fast mode and trip charges always can.
+    # Only used when tesla_night_charge is off: also top up at peak when the car's
+    # schedule can't reach the minimum. Fast mode and trip charges always can.
     "tesla_grid_topups": False,
     "tesla_wake": "button.front_yard_tessy_wake",
     "tesla_max_wakes": 6,
@@ -110,10 +109,10 @@ class TeslaState:
     plugged: bool | None = None      # the plug as last seen
     plugged_at: str | None = None    # when it was last seen being plugged in
     plugin_handled: str | None = None  # the plug-in whose own start has been taken over
-    night: str = ""                  # the night (its date) the counts below are for
-    night_starts: int = 0            # off-peak starts that night
-    night_done: bool = False         # that night's off-peak charge is finished
-    night_note: str = ""             # why, when it isn't simply full
+    night: str = ""                  # the minimum (deadline and %) the counts below are for
+    night_starts: int = 0            # grid top-up starts for it
+    night_done: bool = False         # no more top-up starts for it
+    night_note: str = ""             # why
 
     def cost_usd(self) -> float:
         return round(self.commands * COMMAND_COST + self.wakes * WAKE_COST, 3)

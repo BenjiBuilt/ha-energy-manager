@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+
+The overnight charge only tops Tessy up to the weekly minimum, as planned in 0.4.0: 0.14 filled her to her own limit every night (24–25 Dec: 61% → 91%, with Friday's 45% already there).
+
+- Charges from the grid only when the car would be under its next minimum (weekdays 45% by 7 am, Saturday 80% and Sunday 60% by 8 am, or a trip), in the cheapest hours before it: off-peak from its start, stopping as soon as the minimum is there. Dearer hours only if off-peak can't get there. Above the minimum it's spare solar only.
+- At most two starts per minimum; a top-up stopped from the car or the Tesla app isn't restarted before that deadline.
+- "Tesla: overnight, charge up to (%)" is gone; "Tesla: Energy Manager does the top-ups" (on) replaces "run the overnight off-peak charge".
+- The car's own start at plug-in carries on only with spare solar or a top-up due.
+
 ## 0.14.2
 
 - The overnight charge's start count missed the first start after midnight (yesterday's starts were still counted then), so the two-starts-a-night limit and the "car says full" check didn't see it.
