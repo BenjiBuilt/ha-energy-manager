@@ -840,15 +840,26 @@ class Engine:
                 continue
             st = self.loads[cfg["id"]]
             power = self._load_power(cfg, st, True)
+            # The car goes first this morning: this load only gets what's left after it
+            behind_car = car_first if float(cfg.get("priority", 9)) < car_priority else 0.0
             if st.virtual_on:
+                on_for = self._since(now, st.virtual_changed) or 1e9
+                if behind_car and power > 500 and remaining_avg - behind_car < power - 200 \
+                        and on_for >= cfg.get("min_on_s", 0) and not self.stale:
+                    # not enough for both: make way so the car can charge
+                    car_cfg = self.settings.data["car"]
+                    self._set(now, cfg, st, False,
+                              f"Making way for {car_cfg.get('name', 'the car')}, which goes first "
+                              f"until {car_cfg.get('first_until')} (spare "
+                              f"{max(remaining_avg, 0) / 1000:.1f} kW isn't enough for both)",
+                              "waiting")
+                    continue
                 remaining -= power
                 remaining_avg -= power
                 st.start_since = None
                 continue
             _, may_start, why = self._window(now, cfg)
             threshold = float(cfg.get("start_spare_w", power))
-            # The car goes first this morning: this load only gets what's left after it
-            behind_car = car_first if float(cfg.get("priority", 9)) < car_priority else 0.0
             if self.stale:
                 self._set(now, cfg, st, False, "Waiting: live grid data is stale", "waiting")
                 continue

@@ -1,10 +1,15 @@
 # Changelog
 
+## 0.16.1
+
+- A hot water already heating makes way for the car in the morning when there isn't enough spare for both (0.16.0 only held back new starts).
+
 ## 0.16.0
 
 Tessy before the hot water in the morning.
 
 - Until "Car before the hot water until" (new, Settings → Car, 11:00) spare solar goes to the car first: its full 15 A (about 3.6 kW) is held back from the hot water while it's charging or could start, and the hot water starts only on what's left over. If both together would import, the hot water sheds, not the car.
+- A hot water already heating makes way when there isn't enough for both (after its 5-minute minimum on-time), so the car can start.
 - From 11:00 the hot water comes first again, until the tank is hot; the car gets what's left.
 - Nothing is held back when the car is away, unplugged, at the solar ceiling, hands-off or out of starts. Blank = hot water always first (as before).
 - The hot water's tile says why it's waiting ("Tessy goes first until 11:00 …").

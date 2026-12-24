@@ -63,3 +63,18 @@ async def test_car_away_or_full_doesnt_hold_the_hot_water_back(tmp_path):
     h2.ha.put("sensor.car_soc", 95)  # past the 90% solar ceiling
     await h2.run(300)
     assert h2.ha.state(HWS) == "on"
+
+
+@pytest.mark.asyncio
+async def test_hot_water_already_running_makes_way_for_the_car(tmp_path):
+    h = live(tmp_path, "2026-12-26T08:00:00", 6500)
+    h.ha.put("device_tracker.car", "not_home")
+    await h.run(600)
+    assert h.ha.state(HWS) == "on"  # started while the car was out
+    h.ha.put("device_tracker.car", "home")  # back and plugged in, 6 kW spare
+    await h.run(900)
+    assert h.ha.state(HWS) == "off"
+    assert h.ha.state(TeslaHouse.SW) == "on" and h.ha.number(TeslaHouse.CUR) == 15
+    assert any("Making way for" in e["reason"] for e in h.engine.log)
+    await h.run(1800)  # and it doesn't flap back on
+    assert h.ha.state(HWS) == "off"
