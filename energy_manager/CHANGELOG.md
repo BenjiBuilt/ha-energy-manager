@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- The app reports its own version again (0.14.0 still said 0.13.0), so open pages reload onto the new car page.
+
 ## 0.14.0
 
 Energy Manager runs Tessy's overnight charge (the car's own charging schedule is off). Temporary, like the rest of the Tesla control.
