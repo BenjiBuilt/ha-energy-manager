@@ -177,6 +177,9 @@ DEFAULTS: dict[str, Any] = {
         # parked at home in daylight (solar charging expected in the plan)
         "schedule": default_schedule(),
         "solar_max_soc": 90,  # solar charging stops here (and at the car's own limit)
+        # Before this time the car gets spare solar ahead of higher-priority loads (the hot
+        # water), which get what's left over; after it, the usual order. "" = never.
+        "first_until": "11:00",
         "efficiency": 0.9,  # battery kWh per kWh from the wall
         "trip": None,  # {"target_soc": 90, "by": iso} set from the app
         "min_a": 6,

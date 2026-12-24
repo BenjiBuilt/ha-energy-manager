@@ -210,6 +210,7 @@ def tesla_calls(h):
 @pytest.mark.asyncio
 async def test_live_car_in_shadow_mode_leaves_room_for_the_hot_water(tmp_path):
     h = TeslaHouse(tmp_path, "2026-12-17T09:00:00")
+    h.settings.data["car"]["first_until"] = ""  # hot water first all day
     h.solar_w = 6500  # 6 kW spare, hot water not run yet today
     await h.run(900)
     calls = tesla_calls(h)

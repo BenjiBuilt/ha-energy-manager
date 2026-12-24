@@ -429,8 +429,10 @@ class Engine:
             self.samples.append((now, base_spare))
         base_avg = self._avg(self.samples, now)
 
-        # 2. Decide
-        decisions = self._decide(now, cfgs, base_spare, base_avg, shadow)
+        # 2. Decide (in the morning the car may go first: its share is held back from the hot water)
+        car_first = self._car_first_w(now, car_cfg) if car_live else 0.0
+        decisions = self._decide(now, cfgs, base_spare, base_avg, shadow,
+                                 car_first, float(car_cfg.get("priority", 2)))
 
         # 3. Car
         car_power_virtual = 0.0
@@ -438,7 +440,7 @@ class Engine:
             remaining_avg = decisions["remaining_avg"]
             if shadow and car_live:
                 # The car is live but the other loads aren't: give it what's really spare
-                remaining_avg = self._real_spare_for_car(now, cfgs, base_avg, car_cfg)
+                remaining_avg = self._real_spare_for_car(now, cfgs, base_avg, car_cfg, bool(car_first))
             car_power_virtual = await self._decide_car(now, car_cfg, decisions["remaining"],
                                                        car_controlled, shadow and not car_live,
                                                        remaining_avg)
@@ -777,7 +779,8 @@ class Engine:
         return False, "", latest_start
 
     def _decide(self, now: datetime, cfgs: list[dict], base: float | None,
-                base_avg: float | None, shadow: bool) -> dict[str, Any]:
+                base_avg: float | None, shadow: bool, car_first: float = 0.0,
+                car_priority: float = 2.0) -> dict[str, Any]:
         site = self.settings.data["site"]
         limit = float(site.get("import_limit_w", 300))
         remaining = base if base is not None else 0.0
@@ -844,6 +847,8 @@ class Engine:
                 continue
             _, may_start, why = self._window(now, cfg)
             threshold = float(cfg.get("start_spare_w", power))
+            # The car goes first this morning: this load only gets what's left after it
+            behind_car = car_first if float(cfg.get("priority", 9)) < car_priority else 0.0
             if self.stale:
                 self._set(now, cfg, st, False, "Waiting: live grid data is stale", "waiting")
                 continue
@@ -857,7 +862,7 @@ class Engine:
                           f"Waiting: off for {int(off_for)} s of minimum {cfg.get('min_off_s')} s",
                           "waiting")
                 continue
-            if remaining >= threshold and remaining_avg >= threshold:
+            if remaining - behind_car >= threshold and remaining_avg - behind_car >= threshold:
                 if not st.start_since:
                     st.start_since = now.isoformat()
                 held = self._since(now, st.start_since) or 0
@@ -873,6 +878,14 @@ class Engine:
                               f"Spare solar {remaining / 1000:.1f} kW, holding "
                               f"{int(held)} of {cfg.get('start_hold_s')} s before starting",
                               "waiting")
+            elif behind_car:
+                st.start_since = None
+                car_cfg = self.settings.data["car"]
+                self._set(now, cfg, st, False,
+                          f"{car_cfg.get('name', 'The car')} goes first until "
+                          f"{car_cfg.get('first_until')}: waiting for {threshold / 1000:.1f} kW "
+                          f"left over (now {max(remaining - behind_car, 0) / 1000:.1f} kW after "
+                          f"its {behind_car / 1000:.1f} kW)", "waiting")
             else:
                 st.start_since = None
                 self._set(now, cfg, st, False,
@@ -884,11 +897,14 @@ class Engine:
             virtual_import = sum(
                 self._load_power(c, self.loads[c["id"]], self.loads[c["id"]].virtual_on)
                 for c in cfgs) - base
+            # While the car goes first, its charging counts against the loads behind it
+            car_draw = self.car.charging_w if car_first else 0.0
             shed_done = False
             for cfg in reversed(cfgs):
                 st = self.loads[cfg["id"]]
                 load_limit = float(cfg.get("stop_import_w") or limit)
-                over = virtual_import > load_limit and not shed_done
+                behind_car = car_first and float(cfg.get("priority", 9)) < car_priority
+                over = virtual_import + (car_draw if behind_car else 0.0) > load_limit and not shed_done
                 if cfg["id"] in forced or not st.virtual_on:
                     st.stop_since = None
                     continue
@@ -904,9 +920,11 @@ class Engine:
                 held = self._since(now, st.stop_since) or 0
                 on_for = self._since(now, st.virtual_changed) or 1e9
                 if held >= cfg.get("stop_hold_s", 30) and on_for >= cfg.get("min_on_s", 0):
+                    car_txt = (f" with {self.settings.data['car'].get('name', 'the car')} charging first"
+                               if behind_car and car_draw else "")
                     self._set(now, cfg, st, False,
-                              f"Importing {virtual_import:.0f} W for {int(held)} s "
-                              f"(limit {load_limit:.0f} W)", "waiting")
+                              f"Importing {virtual_import + (car_draw if behind_car else 0):.0f} W "
+                              f"for {int(held)} s{car_txt} (limit {load_limit:.0f} W)", "waiting")
                     st.stop_since = None
                     shed_done = True  # one load per cycle; re-check next cycle
                 elif st.status == "running":
@@ -1128,7 +1146,7 @@ class Engine:
         return cfg.get("control") == "tesla" and bool(tesla_ctl.cfg_get(cfg, "tesla_live"))
 
     def _real_spare_for_car(self, now: datetime, cfgs: list[dict], base_avg: float | None,
-                            car_cfg: dict) -> float:
+                            car_cfg: dict, car_first: bool = False) -> float:
         """Spare solar for a live car while the loads are still run by the old automations:
         what's really spare, less what a higher-priority load still needs to start today."""
         if base_avg is None:
@@ -1139,9 +1157,47 @@ class Engine:
             st = self.loads[cfg["id"]]
             if st.actual_on:
                 spare -= self._load_power(cfg, st, True)
-            elif float(cfg.get("priority", 9)) < car_priority and self._wants_solar(now, cfg, st):
+            elif float(cfg.get("priority", 9)) < car_priority and not car_first \
+                    and self._wants_solar(now, cfg, st):
                 spare -= float(cfg.get("start_spare_w") or cfg.get("rated_power_w") or 0)
         return spare
+
+    def _car_first_w(self, now: datetime, cfg: dict) -> float:
+        """Before `first_until` the car goes ahead of the hot water: the most it can draw is
+        held back from it while it's charging or could start on solar. 0 when it can't
+        charge (away, unplugged, full to the solar ceiling, hands off, out of starts)."""
+        until = cfg.get("first_until") or ""
+        if not until or now.strftime("%H:%M") >= until or not cfg.get("enabled"):
+            return 0.0
+        if cfg.get("control", "none") == "none":
+            return 0.0
+        car = self.car
+        mode = cfg.get("mode", "solar_min")
+        if not (car.home and car.plugged) or mode == "off":
+            return 0.0
+        tesla = cfg.get("control") == "tesla"
+        if tesla:
+            volts, max_a = self._car_volts(cfg), int(tesla_ctl.cfg_get(cfg, "tesla_max_a"))
+        else:
+            volts = float(cfg.get("voltage", 230)) * int(cfg.get("phases", 1))
+            max_a = int(cfg.get("max_a", 32))
+        most = max_a * volts
+        if car.charging_w > 0:
+            return max(most, car.charging_w)
+        if mode == "fast":
+            return most
+        ceiling = car_mod.solar_ceiling(cfg, car.limit)
+        if car.soc is not None and car.soc >= ceiling - 0.5:
+            return 0.0
+        if tesla:
+            ts = self.tesla
+            if ts.hands_off:
+                return 0.0
+            last = str(tesla_ctl.cfg_get(cfg, "tesla_last_start") or "")
+            if (last and now.strftime("%H:%M") >= last) or \
+                    ts.starts >= int(tesla_ctl.cfg_get(cfg, "tesla_max_starts")):
+                return 0.0
+        return most
 
     def _wants_solar(self, now: datetime, cfg: dict, st) -> bool:
         """Would this load still start on solar today if there were room?"""

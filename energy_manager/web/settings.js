@@ -79,6 +79,7 @@ const CAR = [
   ["energy_added", "Car's energy added", "entity:sensor", "For “Charging by day” on the car page"],
   ["capacity_kwh", "Battery size (kWh)", "num"],
   ["solar_max_soc", "Stop solar charging at (%)", "num", "The car's own charge limit also applies"],
+  ["first_until", "Car before the hot water until", "time", "Before this time spare solar goes to the car first and the hot water gets what's left over. After it the hot water comes first (until the tank is hot). Blank = hot water always first"],
   ["efficiency", "Charging efficiency", "num", "Battery kWh per kWh from the wall, about 0.9"],
   ["control", "Charger control", "select:none|ocpp|tesla", "“none” watches only. “tesla” sets the car's own charge current through the Tesla Fleet integration (temporary, for the portable charger). Choose OCPP once the Sigenergy charger is set up"],
   ["tesla_live", "Tesla: control even in shadow mode", "bool", "The car isn't run by any other automation, so it can be live while the other loads are still in shadow"],

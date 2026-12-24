@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.0
+
+Tessy before the hot water in the morning.
+
+- Until "Car before the hot water until" (new, Settings → Car, 11:00) spare solar goes to the car first: its full 15 A (about 3.6 kW) is held back from the hot water while it's charging or could start, and the hot water starts only on what's left over. If both together would import, the hot water sheds, not the car.
+- From 11:00 the hot water comes first again, until the tank is hot; the car gets what's left.
+- Nothing is held back when the car is away, unplugged, at the solar ceiling, hands-off or out of starts. Blank = hot water always first (as before).
+- The hot water's tile says why it's waiting ("Tessy goes first until 11:00 …").
+
 ## 0.15.0
 
 The overnight charge only tops Tessy up to the weekly minimum, as planned in 0.4.0: 0.14 filled her to her own limit every night (24–25 Dec: 61% → 91%, with Friday's 45% already there).
