@@ -530,6 +530,7 @@ def switch_calls(h):
 async def test_off_peak_charge_starts_at_midnight_on_full_current_and_ends_at_six(tmp_path):
     h = night_house(tmp_path, "2026-12-24T23:50:00")
     await h.run(300)
+    h.engine.tesla.starts = 2  # yesterday's solar starts
     assert tesla_calls(h) == []  # still peak
     assert "Off-peak charge to 100% from 00:00" in h.engine.car.reason
     await h.run(600)

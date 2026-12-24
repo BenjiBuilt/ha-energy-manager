@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.2
+
+- The overnight charge's start count missed the first start after midnight (yesterday's starts were still counted then), so the two-starts-a-night limit and the "car says full" check didn't see it.
+
 ## 0.14.1
 
 - The app reports its own version again (0.14.0 still said 0.13.0), so open pages reload onto the new car page.

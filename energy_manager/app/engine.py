@@ -1273,6 +1273,7 @@ class Engine:
                            else f"{why}. Left to the car's own charging schedule")
                 elif night_on and here and not target and not offpeak and car.night.get("text"):
                     why = f"{why}. {car.night['text']}"
+            ts.new_day(now)  # so yesterday's starts don't hide tonight's first one
             starts = ts.starts
             watts = await self._tesla_apply(now, cfg, target, source, why, here and mode != "off",
                                             shadow, volts)
