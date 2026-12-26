@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.2
+
+- Wall tablet: tapping a settings field brought up the on-screen keyboard, which resized the page, which re-rendered it and threw the field away. Pages now only re-lay out when the width changes, and never while a field is being typed in (the auto-refresh and the new-version reload wait too).
+
 ## 0.16.1
 
 - A hot water already heating makes way for the car in the morning when there isn't enough spare for both (0.16.0 only held back new starts).

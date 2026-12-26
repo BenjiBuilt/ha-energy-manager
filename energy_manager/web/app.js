@@ -52,7 +52,7 @@ EM.updateHeader = (live) => {
   // A wall tablet keeps the page open for days: pick up a new version of the app by itself.
   if (live.version) {
     if (!EM.loadedVersion) EM.loadedVersion = live.version;
-    else if (live.version !== EM.loadedVersion && !document.querySelector(".modal")) { location.reload(); return; }
+    else if (live.version !== EM.loadedVersion && !document.querySelector(".modal") && !EM.editing()) { location.reload(); return; }
   }
   const mode = EM.$("#mode-pill");
   if (!live.connected) { mode.className = "pill bad"; mode.innerHTML = `<span class="dot"></span><span>Offline</span>`; }
@@ -61,6 +61,13 @@ EM.updateHeader = (live) => {
   const t = live.tariff;
   const next = t.next ? ` · ${EM.fmtPrice(t.next.import_c)} from ${EM.time(t.next.t)}` : "";
   EM.$("#price-pill").innerHTML = `<span>${EM.esc(t.band || "Now")}</span> <b>${EM.fmtPrice(t.import_c)}</b><span class="muted">/kWh<span class="pp-next">${next}</span></span>`;
+};
+
+// Someone is typing in a field (the wall tablet's on-screen keyboard is up): a re-render
+// would throw the field, and what's been typed, away.
+EM.editing = () => {
+  const a = document.activeElement;
+  return !!a && a !== document.body && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
 };
 
 async function route(force = false) {
@@ -84,7 +91,13 @@ async function route(force = false) {
   } finally {
     rendering = false;
   }
-  if (impl.refresh) timer = setTimeout(() => { if (!document.hidden) route(); else timer = setTimeout(route, 2000); }, impl.refresh);
+  if (impl.refresh) {
+    const refresh = () => {
+      if (document.hidden || EM.editing()) timer = setTimeout(refresh, 2000);
+      else route();
+    };
+    timer = setTimeout(refresh, impl.refresh);
+  }
 }
 EM.rerender = (force) => route(force);
 
@@ -107,8 +120,16 @@ async function boot() {
   }
   window.addEventListener("hashchange", () => route());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) route(); });
-  let resizeT;
-  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => route(true), 300); });
+  // Re-lay out when the width changes (rotation, window size). The on-screen keyboard only
+  // changes the height, and re-rendering then closed the field being typed in.
+  let resizeT, lastW = window.innerWidth;
+  const relayout = () => { if (EM.editing()) resizeT = setTimeout(relayout, 1000); else route(true); };
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === lastW) return;
+    lastW = window.innerWidth;
+    clearTimeout(resizeT);
+    resizeT = setTimeout(relayout, 300);
+  });
   route();
 }
 boot();
