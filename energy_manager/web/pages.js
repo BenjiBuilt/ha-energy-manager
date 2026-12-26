@@ -1,4 +1,4 @@
-/* Energy Manager — pages: Now, Today, History, Plan, Shadow report, Decision log. */
+/* Energy Manager — pages: Now, Today, History, Plan, Decision log. */
 "use strict";
 
 (() => {
@@ -103,8 +103,9 @@ function sourceNotes(sources, names) {
   }).join(" ");
 }
 
-function consumersCard(t, names, sources) {
-  const entries = Object.entries(t.consumers || {}).filter(([, v]) => v > 0.01).sort((a, b) => b[1] - a[1]);
+// `hide`: ids left out of the list, so they count in "Everything else"
+function consumersCard(t, names, sources, hide = []) {
+  const entries = Object.entries(t.consumers || {}).filter(([id, v]) => v > 0.01 && !hide.includes(id)).sort((a, b) => b[1] - a[1]);
   const listed = entries.reduce((a, [, v]) => a + v, 0);
   if (t.house) entries.push(["__other", Math.max(t.house - listed, 0)]);
   const max = Math.max(...entries.map(([, v]) => v), 0.001);
@@ -213,7 +214,7 @@ EM.pages.today = {
     }
     EM.barChart($("#t-energy"), { height: 220, label: "Energy by hour", buckets: energyBuckets({ buckets: data.buckets.filter((b) => !b.future && !b.empty) }, hourLabel, hourTip) });
     EM.barChart($("#t-solar"), { height: 220, label: "Solar by array", buckets: solarBuckets(data, hourLabel, hourTip) });
-    $("#t-cons").innerHTML = consumersCard(data.totals, data.names.consumers, data.names.sources);
+    $("#t-cons").innerHTML = consumersCard(data.totals, data.names.consumers, data.names.sources, EM.state.settings.devices.filter((d) => d.hide_today).map((d) => d.id));
     $("#t-bands").innerHTML = bandsCard(data.totals);
     $("#t-table").innerHTML = `<div class="card" style="margin-top:16px">${tableView({ buckets: data.buckets.filter((b) => !b.future && !b.empty) }, (t) => hourTip(t))}</div>`;
     $("#d-updated").textContent = `Updated ${new Date().toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" })}`;
@@ -292,85 +293,6 @@ function shiftPeriod(period, day, n) {
   return out > EM.today() ? EM.today() : out;
 }
 
-// ================================================================ OLD RULES vs LIVE
-// Temporary: while live, the old automations' rules run as a simulation next to the app
-const isHot = (l) => l.min_mode === "hot" && !!l.power_sensor;
-const hotCell = (v) => v === true ? '<span class="agree">✓</span>' : v === false ? '<span class="disagree">✗</span>' : "–";
-
-function compareCard(cmp, loads) {
-  if (!cmp.enabled) return "";
-  const hw = loads.find((l) => l.id === "hot_water");
-  const rows = cmp.days.map((d) => {
-    const cells = loads.map((l) => isHot(l)
-      ? `<td class="r">${hotCell(((d.load_extra || {})[l.id] || {}).hot_at_deadline)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)} h</td>`
-      : `<td class="r">${((d.load_actual_s[l.id] || 0) / 3600).toFixed(1)}</td><td class="r">${((d.load_virtual_s[l.id] || 0) / 3600).toFixed(1)}</td>`).join("");
-    const kwh = hw ? (d.load_kwh || {})[hw.id] : null, gk = hw ? (d.load_grid_kwh || {})[hw.id] : null;
-    const saving = d.virtual_cost_c - d.actual_cost_c;
-    return `<tr><td>${EM.dayLabel(d.day)}${d.day === EM.today() ? " (so far)" : ""}</td>${cells}
-      <td class="r">${kwh ? `${kwh.toFixed(1)} <span class="muted">(${(gk || 0).toFixed(1)} grid)</span>` : "–"}</td>
-      <td class="r">${(d.actual_import_wh / 1000).toFixed(1)}</td><td class="r">${(d.virtual_import_wh / 1000).toFixed(1)}</td>
-      <td class="r">${(d.actual_export_wh / 1000).toFixed(1)}</td><td class="r">${(d.virtual_export_wh / 1000).toFixed(1)}</td>
-      <td class="r">${fmtC(d.actual_cost_c)}</td><td class="r">${fmtC(d.virtual_cost_c)}</td>
-      <td class="r ${saving >= 0 ? "delta-up" : "delta-down"}">${saving >= 0 ? "" : "−"}${fmtC(Math.abs(saving))}</td></tr>`;
-  }).join("");
-  const total = cmp.days.reduce((a, d) => a + (d.virtual_cost_c - d.actual_cost_c), 0);
-  return `<div class="card" style="margin-top:16px"><div class="card-head"><h2>Energy Manager against the old automations</h2></div>
-    <p class="muted" style="margin-top:0">The old hot water and pool rules (4.2 kW start, 3 h of run time by 15:00 with the noon check, no off-peak pre-heat) keep running here as a simulation; nothing is switched by them. “EM” is what really happened: for the hot water that's whether the tank was hot by the deadline, which the old rules had no way to know, so theirs is shown as the hours they'd have had it switched on. Grid and cost are the whole house, from the live meter, adjusted for what the old rules would have switched differently. Turn this off in Settings when you've seen enough.</p>
-    <div class="kpis">${EM.kpi("Days compared", String(cmp.days.length), "")}${EM.kpi("Energy Manager saved", `${total >= 0 ? "" : "−"}${fmtC(Math.abs(total))}`, "", "Against the old rules over these days")}</div>
-    <div class="scroll"><table class="t">
-      <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)}${isHot(l) ? "" : " h"}</th>`).join("")}<th class="r" rowspan="2">Hot water kWh</th><th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Export kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Saved</th></tr>
-      <tr>${loads.map((l) => isHot(l) ? `<th class="r">EM: hot by ${esc(l.deadline || "")}</th><th class="r">Old: on</th>` : `<th class="r">EM</th><th class="r">Old</th>`).join("")}<th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th><th class="r">EM</th><th class="r">Old</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="20" class="empty">The first day of comparison will appear here.</td></tr>`}</tbody></table></div></div>`;
-}
-
-// ================================================================ SHADOW REPORT
-EM.pages.shadow = {
-  refresh: 60000,
-  async render(main) {
-    const [rep, live] = await Promise.all([api("api/shadow"), api("api/live")]);
-    const loads = EM.state.settings.loads;
-    const cmp = live.shadow ? null : await api("api/compare");
-    const rows = rep.days.map((d) => {
-      const cells = loads.map((l) => {
-        const a = (d.load_actual_s[l.id] || 0) / 3600, v = (d.load_virtual_s[l.id] || 0) / 3600;
-        return `<td class="r">${a.toFixed(1)}</td><td class="r">${v.toFixed(1)}</td>`;
-      }).join("");
-      const saving = d.actual_cost_c - d.virtual_cost_c;
-      return `<tr><td>${EM.dayLabel(d.day)}${d.day === EM.today() ? " (so far)" : ""}</td>${cells}
-        <td class="r">${(d.actual_import_wh / 1000).toFixed(1)}</td><td class="r">${(d.virtual_import_wh / 1000).toFixed(1)}</td>
-        <td class="r">${fmtC(d.actual_cost_c)}</td><td class="r">${fmtC(d.virtual_cost_c)}</td>
-        <td class="r ${saving >= 0 ? "delta-up" : "delta-down"}">${saving >= 0 ? "" : "−"}${fmtC(Math.abs(saving))}</td></tr>`;
-    }).join("");
-    const total = rep.days.reduce((a, d) => a + (d.actual_cost_c - d.virtual_cost_c), 0);
-    main.innerHTML = `
-      ${live.shadow ? `<div class="banner shadow"><div><div class="b-title">How Energy Manager compares with your current automations</div>
-        <div class="b-body">Each day, the run times and grid use your automations actually produced, next to what Energy Manager would have done. Energy and cost are from the live grid meter, adjusted for the loads it would have switched differently.</div></div></div>` :
-        `<div class="banner"><div><div class="b-title">Energy Manager is live</div><div class="b-body">It controls the loads now. Switch back to shadow mode any time.</div></div></div>`}
-      <div class="kpis">
-        ${EM.kpi("Days compared", String(rep.days.length), "")}
-        ${EM.kpi("Energy Manager would have saved", fmtC(total), "", "Over these days, before any battery")}
-      </div>
-      <div class="card"><div class="card-head"><h2>Day by day</h2></div><div class="scroll"><table class="t">
-        <thead><tr><th rowspan="2">Day</th>${loads.map((l) => `<th class="r" colspan="2">${esc(l.name)} h</th>`).join("")}<th class="r" colspan="2">Import kWh</th><th class="r" colspan="2">Cost</th><th class="r" rowspan="2">Difference</th></tr>
-        <tr>${loads.map(() => `<th class="r">Now</th><th class="r">App</th>`).join("")}<th class="r">Now</th><th class="r">App</th><th class="r">Now</th><th class="r">App</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="20" class="empty">The first day of comparison will appear here.</td></tr>`}</tbody></table></div></div>
-      ${cmp ? compareCard(cmp, loads) : ""}
-      <div class="card" style="margin-top:16px"><div class="card-head"><h2>${live.shadow ? "Ready to hand over?" : "Back to shadow mode"}</h2></div>
-        ${live.shadow ? `<p class="muted" style="margin-top:0">When you go live, Energy Manager switches the hot water and pool itself. Turn off the old automations first (“HWS solar control” and “Pool pump solar control”) so two systems don't fight over the same switch.</p>
-          <button class="btn primary" id="go-live">Go live…</button> <span id="go-live-confirm"></span>` :
-          `<p class="muted" style="margin-top:0">Energy Manager stops switching and goes back to watching. Turn your old automations back on if you want them to take over.</p><button class="btn" id="go-shadow">Switch to shadow mode</button>`}
-      </div>`;
-    const gl = $("#go-live");
-    if (gl) gl.onclick = () => {
-      $("#go-live-confirm").innerHTML = `<button class="btn danger" id="go-live-yes">Yes, let Energy Manager switch the loads</button> <button class="btn" id="go-live-no">Cancel</button>`;
-      $("#go-live-yes").onclick = async () => { await api("api/shadow", { enabled: false }); EM.toast("Energy Manager is live"); EM.rerender(true); };
-      $("#go-live-no").onclick = () => ($("#go-live-confirm").innerHTML = "");
-    };
-    const gs = $("#go-shadow");
-    if (gs) gs.onclick = async () => { await api("api/shadow", { enabled: true }); EM.toast("Back in shadow mode"); EM.rerender(true); };
-  },
-};
-
 // ================================================================ LOG
 EM.pages.log = {
   refresh: 15000,
@@ -388,9 +310,9 @@ EM.pages.log = {
     }
     const res = await api(`api/log?date=${st.date}${st.load ? `&load=${st.load}` : ""}`);
     const names = Object.fromEntries([...EM.state.settings.loads.map((l) => [l.id, l.name]), ["car", "Car"], ["app", "Energy Manager"]]);
-    const label = { on: "Turn on", off: "Turn off", actual_on: "Switched on", actual_off: "Switched off", mode: "Mode", boost_end: "Boost ended", tank_full: "Tank hot", heating: "Heating again", demand: "Hot water used", check: "Deadline check", preheat: "Pre-heat", loss: "Heat loss", alert: "⚠ Alert", alert_clear: "Alert cleared", dropout: "Stopped reporting", dropout_end: "Reporting again", error: "Error", shadow: "Shadow mode", live: "Live", settings: "Settings", current: "Charge current" };
+    const label = { on: "Turn on", off: "Turn off", actual_on: "Switched on", actual_off: "Switched off", mode: "Mode", boost_end: "Boost ended", tank_full: "Tank hot", heating: "Heating again", demand: "Hot water used", check: "Deadline check", preheat: "Pre-heat", loss: "Heat loss", alert: "⚠ Alert", alert_clear: "Alert cleared", dropout: "Stopped reporting", dropout_end: "Reporting again", error: "Error", settings: "Settings", current: "Charge current" };
     $("#log-body").innerHTML = res.rows.length ? res.rows.map((r) => `<tr><td class="num">${new Date(r.t).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", second: "2-digit" })}</td>
-      <td>${esc(names[r.load] || r.load)}</td><td>${esc(label[r.action] || r.action)}${r.shadow && (r.action === "on" || r.action === "off") ? ' <span class="tag" style="font-size:10px">shadow</span>' : ""}</td>
+      <td>${esc(names[r.load] || r.load)}</td><td>${esc(label[r.action] || r.action)}${r.shadow && (r.action === "on" || r.action === "off") ? ' <span class="tag" style="font-size:10px">not switched</span>' : ""}</td>
       <td>${esc(r.reason)}</td><td>${r.actual === true ? "On" : r.actual === false ? "Off" : ""}</td><td>${esc(r.user || "")}</td></tr>`).join("") :
       `<tr><td colspan="6" class="empty">Nothing logged ${st.date === EM.today() ? "yet today" : "on this day"}.</td></tr>`;
   },

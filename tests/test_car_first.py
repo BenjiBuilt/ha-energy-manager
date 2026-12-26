@@ -8,7 +8,7 @@ from test_tesla import TeslaHouse
 
 
 def live(tmp_path, start, solar):
-    h = TeslaHouse(tmp_path, start, shadow=False)
+    h = TeslaHouse(tmp_path, start)
     h.ha.put("sensor.car_soc", 50)
     h.solar_w = solar
     return h

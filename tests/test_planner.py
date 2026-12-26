@@ -90,7 +90,7 @@ def test_preheat_allowed_uses_off_peak(tmp_path):
 def test_minimum_already_met_today(tmp_path):
     h, planner = make(tmp_path, {"house": 6000, "shed": 3300}, start="2026-12-16T14:00:00")
     from app.engine import LoadState
-    h.engine.loads["hot_water"] = LoadState(id="hot_water", runtime_virtual_s=3 * 3600)
+    h.engine.loads["hot_water"] = LoadState(id="hot_water", runtime_actual_s=3 * 3600)
     plan = planner.build()
     assert load(plan, "hot_water", "2026-12-16")["status"] == "done"
 

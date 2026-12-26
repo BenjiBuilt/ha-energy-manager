@@ -1,13 +1,10 @@
-"""Hot water with its own element meter (Shelly EM at the tank): thermostat, pre-heat, deadline check,
-and the old-rules comparison."""
+"""Hot water with its own element meter (Shelly EM at the tank): thermostat, pre-heat, deadline check."""
 
 from types import SimpleNamespace
 
 import pytest
 
 from conftest import HWS, House
-
-from app.compare import OldRulesEngine
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,7 +23,7 @@ def _preheat_on(h):
 
 
 async def test_meter_sees_thermostat_open_and_close(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True)
+    h = House(tmp_path, meter=True)
     h.solar_w = 6000
     await h.run(200)
     st = h.load("hot_water")
@@ -42,7 +39,7 @@ async def test_meter_sees_thermostat_open_and_close(tmp_path):
 
 
 async def test_measured_power_read_whatever_the_ct_direction(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True)
+    h = House(tmp_path, meter=True)
     h.solar_w = 6000
     await h.run(200)
     status = {l["id"]: l for l in h.engine.status()["loads"]}["hot_water"]
@@ -52,7 +49,7 @@ async def test_measured_power_read_whatever_the_ct_direction(tmp_path):
 
 
 async def test_preheat_starts_as_late_as_it_can(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T02:59:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T02:59:00")
     _preheat_on(h)
     _plan(h, short_h=1.5)
     await h.run(120)
@@ -64,7 +61,7 @@ async def test_preheat_starts_as_late_as_it_can(tmp_path):
 
 
 async def test_preheat_stops_when_the_thermostat_opens(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T02:59:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T02:59:00")
     _preheat_on(h)
     _plan(h, short_h=3.0)
     await h.run(120)
@@ -77,7 +74,7 @@ async def test_preheat_stops_when_the_thermostat_opens(tmp_path):
 
 
 async def _preheated_day(tmp_path, draws_at_deadline):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T14:58:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T14:58:00")
     _preheat_on(h)
     from app.engine import LoadState
     st = h.engine.loads.setdefault("hot_water", LoadState(id="hot_water"))
@@ -114,22 +111,6 @@ async def test_deadline_check_has_a_limit(tmp_path):
     assert st.topup_done and h.ha.state(HWS) == "off"
 
 
-async def test_old_rules_simulated_alongside(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True)
-    old = OldRulesEngine(h.ha, h.settings, lambda: h.tariff, h.forecaster, str(tmp_path))
-    old.clock = h.engine.clock
-    h.settings.data["loads"][0]["start_spare_w"] = 3700  # Ben's live setting
-    h.solar_w = 4400  # 3.9 kW spare: enough for the app, not for the old 4.2 kW start
-    for _ in range(30):
-        await h.run(10)
-        await old.tick()
-    assert h.ha.state(HWS) == "on"
-    assert not old.loads["hot_water"].virtual_on
-    assert old.today.virtual_export_wh > old.today.actual_export_wh  # old rules would export more
-    assert old.today.actual_import_wh == pytest.approx(h.engine.today.actual_import_wh, rel=0.2, abs=1)
-    assert h.settings.data["loads"][0]["start_spare_w"] == 3700  # live settings untouched
-
-
 @pytest.mark.asyncio(loop_scope="function")
 async def test_migration_wires_the_meter_once(tmp_path):
     import json
@@ -145,6 +126,26 @@ async def test_migration_wires_the_meter_once(tmp_path):
     # 0.12 on top: hot by the deadline, pre-heat decided at midnight, alerts to Ben's phone
     assert hw["min_mode"] == "hot" and hw["preheat_start"] == "00:00" and hw["preheat_max_h"] == 4.0
     assert s.data["site"]["notify_service"] == "notify.mobile_app_bens_s25u"
-    assert s.shadow is False
-    s.update({"shadow_mode": True})  # a later choice sticks
-    assert Settings(path).shadow is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_shadow_mode_leftovers_are_removed_and_the_saved_day_still_loads(tmp_path):
+    """0.17.0 dropped shadow mode: an upgrade must clean its settings and still read state.json."""
+    import json
+    import os
+    from app.settings import Settings
+    path = os.path.join(tmp_path, "settings.json")
+    with open(path, "w") as fh:
+        json.dump({"shadow_mode": False, "compare_old": True, "car": {"tesla_live": True, "tesla_max_a": 15}}, fh)
+    Settings(path)
+    with open(path) as fh:
+        saved = json.load(fh)
+    assert "shadow_mode" not in saved and "compare_old" not in saved
+    assert "tesla_live" not in saved["car"] and saved["car"]["tesla_max_a"] == 15
+    with open(os.path.join(tmp_path, "state.json"), "w") as fh:
+        json.dump({"loads": [{"id": "hot_water", "runtime_virtual_s": 60, "runtime_actual_s": 90}],
+                   "today": {"day": "2026-12-16", "actual_import_wh": 5, "virtual_import_wh": 7,
+                             "load_virtual_s": {"pool": 1}, "load_kwh": {"hot_water": 2.5}}}, fh)
+    h = House(tmp_path)
+    assert h.engine.today.actual_import_wh == 5 and h.engine.today.load_kwh == {"hot_water": 2.5}
+    assert h.load("hot_water").runtime_actual_s == 90

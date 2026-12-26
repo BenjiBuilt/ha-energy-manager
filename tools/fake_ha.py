@@ -94,6 +94,7 @@ class Sim:
             st("sensor.downstairs_ac_power", s["ac_down"], friendly_name="Downstairs AC", **W),
             st("sensor.upstairs_ac_power", s["ac_up"], friendly_name="Upstairs AC", **W),
             st("sensor.bedroom_ac_power", s["ac_bed"], friendly_name="Bedroom AC", **W),
+            st("sensor.shed_usage_power", 59.0, friendly_name="Shed usage power", **W),
             st("switch.shellypro1_hotwatersystem", "on" if s["hws"] else "off", friendly_name="Hot water"),
             st("switch.pool_pump_controller", "on" if s["pool"] else "off", friendly_name="Pool pump"),
             st("sensor.pool_pump_controller_power", 80 if s["pool"] else 0, friendly_name="Pool power", **W),
@@ -139,6 +140,7 @@ ENERGY_IDS = {
     "sensor.primo_6_0_1_1_total_energy": lambda s: s["house"],
     "sensor.sg50rs_a22c1400095_total_yield": lambda s: s["shed"],
     "sensor.server_power_monitor_energy": lambda s: s["server"],
+    "sensor.shed_usage_energy": lambda s: 59.0,
     "sensor.pool_pump_controller_energy": lambda s: 80 if s["pool"] else 0,
 }
 POWER_IDS = {

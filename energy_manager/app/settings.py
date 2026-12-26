@@ -1,7 +1,6 @@
 """Settings: every device, rule and price the app uses, stored as JSON in /data.
 
-Defaults reproduce Ben's current HA automations (hot water v3.3, pool pump),
-so the app starts out deciding the same way. Everything is editable in the UI.
+Defaults are Ben's house. Everything is editable in the UI.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from .tesla_ctl import DEFAULTS as TESLA_DEFAULTS
 
 DEFAULTS: dict[str, Any] = {
     "version": 1,
-    "shadow_mode": True,
     "site": {
         "name": "Home",
         "grid_power": "sensor.smart_meter_63a_1_real_power",
@@ -61,6 +59,7 @@ DEFAULTS: dict[str, Any] = {
         },
     ],
     # Devices that are monitored but not controlled (shown in the power flow and history).
+    # hide_today leaves a small one out of the Today page: it counts in "Everything else" there.
     "devices": [
         {"id": "server", "name": "Server", "power": "sensor.server_power_monitor_power",
          "energy": "sensor.server_power_monitor_energy", "icon": "server"},
@@ -70,6 +69,9 @@ DEFAULTS: dict[str, Any] = {
          "energy": None, "icon": "ac"},
         {"id": "ac_bed", "name": "Bedroom A/C", "power": "sensor.bedroom_ac_power",
          "energy": None, "icon": "ac"},
+        # Shed lights + inverter fan (both outputs of the Shelly 2PM Gen4), added up in HA
+        {"id": "shed_use", "name": "Shed", "power": "sensor.shed_usage_power",
+         "energy": "sensor.shed_usage_energy", "icon": "shed", "hide_today": True},
     ],
     "loads": [
         {
@@ -214,9 +216,6 @@ DEFAULTS: dict[str, Any] = {
         "params": {"usable_kwh": 35.04, "power_kw": 10.0, "reserve_pct": 10, "rt_eff": 90,
                    "grid_charge": True, "export": True, "car_from_battery": True, "plan": "current"},
     },
-    # Temporary: run the old automations' rules (these defaults) alongside, as a simulation,
-    # and compare them with what Energy Manager really does while it's live
-    "compare_old": True,
     "forecast": {
         "learn": True,
         "learn_days": 14,
@@ -282,10 +281,15 @@ class Settings:
         for key, old, new in (("tesla_stop_s", 600, 180), ("tesla_min_on_s", 1200, 300)):
             if car.get(key) == old:
                 car[key] = new
+        # Shadow mode and the comparison with the old automations are gone (0.17.0)
+        for owner, key in ((self.data, "shadow_mode"), (self.data, "compare_old"), (car, "tesla_live")):
+            if key in owner:
+                del owner[key]
+                self._dirty = True
         done = self.data.setdefault("migrations", [])
         if "0.11-hot-water-meter" not in done:
-            # The Shelly EM Gen4 at the tank (element CT + temperature probe), off-peak pre-heat
-            # on poor days finishing at 06:00, and handing control to Energy Manager (23 Dec 2026)
+            # The Shelly EM Gen4 at the tank (element CT + temperature probe), and off-peak
+            # pre-heat on poor days finishing at 06:00 (23 Dec 2026)
             hw = self.load_cfg("hot_water")
             if hw is not None:
                 prefix = "sensor.laundry_shelly_em_g4_hot_water_system_controller_"
@@ -294,7 +298,6 @@ class Settings:
                 hw["temp_sensor"] = hw.get("temp_sensor") or prefix + "temperature"
                 hw.update({"allow_offpeak_preheat": True, "preheat_start": "03:00",
                            "preheat_end": "06:00", "preheat_max_h": 3.0, "peak_topup_max_h": 1.0})
-            self.data["shadow_mode"] = False
             done.append("0.11-hot-water-meter")
             self._dirty = True
         if "0.12-hot-tank" not in done:
@@ -322,10 +325,6 @@ class Settings:
         self.save()
 
     # Convenience accessors
-    @property
-    def shadow(self) -> bool:
-        return bool(self.data.get("shadow_mode", True))
-
     def load_cfg(self, load_id: str) -> dict[str, Any] | None:
         for load in self.data["loads"]:
             if load["id"] == load_id:

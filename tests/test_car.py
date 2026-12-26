@@ -100,7 +100,6 @@ async def test_watch_only_reports_overnight_top_up(tmp_path):
 async def test_controlled_charger_follows_plan(tmp_path):
     h = car_house(tmp_path, "2026-12-17T00:10:00", 40, control="ocpp",
                   charger_current="number.charger_current", charger_switch="switch.charger")
-    h.settings.data["shadow_mode"] = False
     await h.run(20)
     assert ("number", "set_value", "number.charger_current", {"value": 32}) in h.ha.calls
     assert ("switch", "turn_on", "switch.charger", None) in h.ha.calls
@@ -110,7 +109,6 @@ async def test_controlled_charger_follows_plan(tmp_path):
 async def test_solar_charging_uses_spare(tmp_path):
     h = car_house(tmp_path, "2026-12-17T10:00:00", 60, control="ocpp",
                   charger_current="number.charger_current", charger_switch="switch.charger")
-    h.settings.data["shadow_mode"] = False
     h.settings.data["loads"][0]["mode"] = "off"  # keep the hot water out of it
     h.solar_w = 3500  # 3 kW spare
     await h.run(20)

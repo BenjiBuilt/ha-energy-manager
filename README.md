@@ -2,7 +2,7 @@
 
 A Home Assistant app that runs flexible loads (hot water, pool pump, EV charger and, later, a home battery) on spare solar and the cheapest grid energy, with a full energy dashboard in the sidebar.
 
-Decisions are made by readable rules, not a black box. It starts in shadow mode so it can be compared with existing automations before it takes over.
+Decisions are made by readable rules, not a black box.
 
 ## Install
 
@@ -10,7 +10,7 @@ Decisions are made by readable rules, not a black box. It starts in shadow mode 
 2. Find **Energy Manager** in the store, install it and start it.
 3. Open **Energy Manager** from the sidebar.
 
-See [the app's documentation](energy_manager/DOCS.md) for how it decides and how to go live.
+It switches the loads as soon as it's running, so turn off any other automation for the same switches first. See [the app's documentation](energy_manager/DOCS.md) for how it decides.
 
 ## Development
 

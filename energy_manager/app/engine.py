@@ -1,9 +1,7 @@
 """The rules engine: every cycle, decide which loads run and why.
 
-The engine works on a *virtual* state for each load. In live mode the virtual
-state is pushed to the real switch. In shadow mode nothing is switched: the
-engine keeps its own virtual states and works out what the grid would have
-done, so its decisions can be compared with what the old automations did.
+The engine works on a *decided* state for each load (`virtual_on`), which is then
+pushed to the real switch. If someone else switches it, the decision follows.
 
 Spare solar for managed loads ("base spare") is
     export - import + power the managed loads are drawing right now,
@@ -59,12 +57,11 @@ def _hours(seconds: float) -> str:
 @dataclass
 class LoadState:
     id: str
-    virtual_on: bool = False
+    virtual_on: bool = False         # what the engine has decided
     actual_on: bool | None = None
-    virtual_changed: str | None = None  # ISO time of last virtual change
+    virtual_changed: str | None = None  # ISO time the decision last changed
     actual_changed: str | None = None
     runtime_actual_s: float = 0.0
-    runtime_virtual_s: float = 0.0
     start_since: str | None = None   # start condition held since
     stop_since: str | None = None    # shed condition held since
     guarantee_latched: bool = False  # noon check tripped today
@@ -133,14 +130,9 @@ class DaySummary:
     day: str
     actual_import_wh: float = 0.0
     actual_export_wh: float = 0.0
-    virtual_import_wh: float = 0.0
-    virtual_export_wh: float = 0.0
     actual_cost_c: float = 0.0
-    virtual_cost_c: float = 0.0
     load_actual_s: dict[str, float] = field(default_factory=dict)
-    load_virtual_s: dict[str, float] = field(default_factory=dict)
     met_actual: dict[str, bool] = field(default_factory=dict)
-    met_virtual: dict[str, bool] = field(default_factory=dict)
     # Loads with a power sensor: what they really used today, and how much of it came from the grid
     load_kwh: dict[str, float] = field(default_factory=dict)
     load_grid_kwh: dict[str, float] = field(default_factory=dict)
@@ -168,7 +160,6 @@ class Engine:
         self.grid_samples: deque[tuple[datetime, float]] = deque()
         self.log: deque[dict] = deque(maxlen=3000)
         self._alerts_out: list[tuple[str, str]] = []
-        self.send_alerts = True  # the old-rules comparison engine turns this off
         self.last_tick: datetime | None = None
         self.snapshot: dict[str, Any] = {}
         self.stale = False
@@ -206,7 +197,8 @@ class Engine:
             self.tesla = tesla_ctl.TeslaState(**{k: v for k, v in saved["tesla"].items()
                                                  if k in tesla_ctl.TeslaState.__dataclass_fields__})
         if saved.get("today"):
-            self.today = DaySummary(**saved["today"])
+            self.today = DaySummary(**{k: v for k, v in saved["today"].items()
+                                       if k in DaySummary.__dataclass_fields__})
         self.days = saved.get("days", [])
         # Recent log lines so the Log page survives a restart
         today_log = os.path.join(self.log_dir, f"{date.today().isoformat()}.jsonl")
@@ -239,7 +231,6 @@ class Engine:
             "load": load_id,
             "action": action,
             "reason": reason,
-            "shadow": self.settings.shadow,
             "actual": actual,
         }
         if user:
@@ -248,8 +239,7 @@ class Engine:
         path = os.path.join(self.log_dir, f"{now.date().isoformat()}.jsonl")
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
-        _LOGGER.info("%s %s: %s (%s)", load_id, action, reason,
-                     "shadow" if self.settings.shadow else "live")
+        _LOGGER.info("%s %s: %s", load_id, action, reason)
 
     # ---------------------------------------------------------------- startup
     async def seed_runtimes(self) -> None:
@@ -283,11 +273,8 @@ class Engine:
             if prev_on:
                 on_s += (now - prev_t).total_seconds()
             state = self.loads.setdefault(load_id, LoadState(id=load_id))
-            if not state.virtual_changed or datetime.fromisoformat(
-                    state.virtual_changed).date() != now.date():
-                state.runtime_virtual_s = on_s
             state.runtime_actual_s = on_s
-            # Start from what the switch is doing now, so shadow comparisons begin in step
+            # Start from what the switch is doing now
             actual = self.ha.is_on(entity)
             if actual is not None:
                 state.virtual_on = actual
@@ -338,7 +325,7 @@ class Engine:
     async def _send_alerts(self) -> None:
         queue, self._alerts_out = self._alerts_out, []
         target = self.settings.data["site"].get("notify_service")
-        if not queue or not target or not self.send_alerts or "." not in target:
+        if not queue or not target or "." not in target:
             return
         domain, service = target.split(".", 1)
         for title, message in queue:
@@ -373,7 +360,6 @@ class Engine:
     async def tick(self) -> dict[str, Any]:
         now = self.now()
         site = self.settings.data["site"]
-        shadow = self.settings.shadow
         dt_s = (now - self.last_tick).total_seconds() if self.last_tick else 0.0
         dt_s = min(dt_s, 60.0)
         self.last_tick = now
@@ -401,10 +387,8 @@ class Engine:
             st.actual_on = actual
             if actual:
                 st.runtime_actual_s += dt_s
-            if st.virtual_on:
-                st.runtime_virtual_s += dt_s
-            if shadow is False and actual is not None and actual != st.virtual_on:
-                # Live: someone else switched it (HA UI, wall switch). Follow reality.
+            if actual is not None and actual != st.virtual_on:
+                # Someone else switched it (HA UI, wall switch). Follow reality.
                 st.virtual_on = actual
                 st.virtual_changed = now.isoformat()
             managed_actual += self._load_power(cfg, st, bool(actual))
@@ -416,7 +400,6 @@ class Engine:
 
         car_cfg = self.settings.data["car"]
         car_controlled = car_cfg.get("enabled") and car_cfg.get("control") != "none"
-        car_live = car_controlled and (not shadow or self._tesla_live(car_cfg))
         self._read_car(car_cfg)
         if car_controlled:
             managed_actual += self.car.charging_w
@@ -430,48 +413,33 @@ class Engine:
         base_avg = self._avg(self.samples, now)
 
         # 2. Decide (in the morning the car may go first: its share is held back from the hot water)
-        car_first = self._car_first_w(now, car_cfg) if car_live else 0.0
-        decisions = self._decide(now, cfgs, base_spare, base_avg, shadow,
+        car_first = self._car_first_w(now, car_cfg) if car_controlled else 0.0
+        decisions = self._decide(now, cfgs, base_spare, base_avg,
                                  car_first, float(car_cfg.get("priority", 2)))
 
         # 3. Car
-        car_power_virtual = 0.0
         if car_cfg.get("enabled"):
-            remaining_avg = decisions["remaining_avg"]
-            if shadow and car_live:
-                # The car is live but the other loads aren't: give it what's really spare
-                remaining_avg = self._real_spare_for_car(now, cfgs, base_avg, car_cfg, bool(car_first))
-            car_power_virtual = await self._decide_car(now, car_cfg, decisions["remaining"],
-                                                       car_controlled, shadow and not car_live,
-                                                       remaining_avg)
+            await self._decide_car(now, car_cfg, decisions["remaining"], car_controlled,
+                                   decisions["remaining_avg"])
 
-        # 4. Apply (live only)
-        if not shadow and not self.stale:
+        # 4. Apply
+        if not self.stale:
             for cfg in cfgs:
                 await self._apply(now, cfg, self.loads[cfg["id"]])
 
-        # 5. Shadow accounting: what the grid would have done
-        managed_virtual = sum(
-            self._load_power(c, self.loads[c["id"]], self.loads[c["id"]].virtual_on) for c in cfgs
-        ) + (car_power_virtual if car_controlled else 0.0)
+        # 5. Today's grid energy and cost, and what each metered load used
         if grid is not None and self.today and dt_s:
-            virtual_grid = grid - managed_actual + managed_virtual
             imp_c = self.tariff.import_c(now)
             exp_c = self.tariff.export_c(now)
             hours = dt_s / 3600
             ai, ae = max(grid, 0) * hours, max(-grid, 0) * hours
-            vi, ve = max(virtual_grid, 0) * hours, max(-virtual_grid, 0) * hours
             t = self.today
             t.actual_import_wh += ai
             t.actual_export_wh += ae
-            t.virtual_import_wh += vi
-            t.virtual_export_wh += ve
             t.actual_cost_c += ai / 1000 * imp_c - ae / 1000 * exp_c
-            t.virtual_cost_c += vi / 1000 * imp_c - ve / 1000 * exp_c
             for c in cfgs:
                 st = self.loads[c["id"]]
                 t.load_actual_s[c["id"]] = st.runtime_actual_s
-                t.load_virtual_s[c["id"]] = st.runtime_virtual_s
                 measured = self._measured_w(c) if st.actual_on else None
                 if measured:
                     # Whatever the house imports is put on the managed load first (conservative)
@@ -482,25 +450,20 @@ class Engine:
                     t.load_grid_cost_c[lid] = t.load_grid_cost_c.get(lid, 0.0) + grid_w * hours / 1000 * imp_c
                     t.load_lost_export_c[lid] = t.load_lost_export_c.get(lid, 0.0) + \
                         (measured - grid_w) * hours / 1000 * exp_c
-        else:
-            virtual_grid = None
 
         self.snapshot = {
             "time": now.isoformat(timespec="seconds"),
-            "shadow": shadow,
             "stale": self.stale,
             "grid_w": grid,
             "base_spare_w": base_spare,
             "base_spare_avg_w": base_avg,
             "managed_actual_w": managed_actual,
-            "managed_virtual_w": managed_virtual,
-            "virtual_grid_w": virtual_grid,
             "spare_now_w": None if grid is None else max(-grid, 0),
         }
         return self.snapshot
 
     # --------------------------------------------------------------- deciding
-    def _preheat(self, now: datetime, cfg: dict, st: LoadState, shadow: bool) -> str:
+    def _preheat(self, now: datetime, cfg: dict, st: LoadState) -> str:
         """Off-peak pre-heat: on a morning whose forecast leaves the daily minimum short of solar,
         heat at the off-peak price before it ends, instead of at the peak price at noon.
 
@@ -550,8 +513,7 @@ class Engine:
                             "on solar", None)
         if not st.preheat_target_s or st.preheat_done:
             return ""
-        on = st.virtual_on if shadow else st.actual_on
-        if st.preheat_tick and on:
+        if st.preheat_tick and st.actual_on:
             st.preheat_s += min((now - datetime.fromisoformat(st.preheat_tick)).total_seconds(), 60.0)
         st.preheat_tick = now.isoformat()
         tank_hot = st.tank_full_until and st.dt("tank_full_until") and st.dt("tank_full_until") > now \
@@ -694,7 +656,7 @@ class Engine:
             return False, "", None
         if hw.hot_mode(cfg) and self._measured_w(cfg) is not None:
             return self._guarantee_hot(now, cfg, st)
-        runtime_s = st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s
+        runtime_s = st.runtime_actual_s
         remaining_s = need_h * 3600 - runtime_s
         if remaining_s <= 0:
             st.guarantee_latched = False
@@ -779,7 +741,7 @@ class Engine:
         return False, "", latest_start
 
     def _decide(self, now: datetime, cfgs: list[dict], base: float | None,
-                base_avg: float | None, shadow: bool, car_first: float = 0.0,
+                base_avg: float | None, car_first: float = 0.0,
                 car_priority: float = 2.0) -> dict[str, Any]:
         site = self.settings.data["site"]
         limit = float(site.get("import_limit_w", 300))
@@ -810,7 +772,7 @@ class Engine:
                 forced[cfg["id"]] = True
                 self._set(now, cfg, st, True, f"Boost until {_fmt(boost_until)}", "manual")
             else:
-                pre = self._preheat(now, cfg, st, shadow)
+                pre = self._preheat(now, cfg, st)
                 if pre:
                     forced[cfg["id"]] = True
                     self._set(now, cfg, st, True, pre, "protected")
@@ -903,7 +865,7 @@ class Engine:
                           f"Waiting for {threshold / 1000:.1f} kW spare solar "
                           f"(now {max(remaining, 0) / 1000:.1f} kW)", "waiting")
 
-        # Pass 3: shed if the virtual grid imports more than the limit
+        # Pass 3: shed if the grid would import more than the limit with what's been decided
         if base is not None and not self.stale:
             virtual_import = sum(
                 self._load_power(c, self.loads[c["id"]], self.loads[c["id"]].virtual_on)
@@ -992,10 +954,6 @@ class Engine:
                 st._on_at = now  # type: ignore[attr-defined]
             else:
                 st.heating = None
-        if self.settings.shadow:
-            who = "old automation or someone else"
-            self.record(now, cfg["id"], "actual_" + ("on" if actual else "off"),
-                        f"{cfg['name']} switched {'on' if actual else 'off'} by {who}", actual)
 
     def _check_thermostat(self, now: datetime, cfgs: list[dict], grid: float | None,
                           prev_grid: float | None) -> None:
@@ -1153,26 +1111,6 @@ class Engine:
         cheapest, dearest = min(prices), max(prices)
         return dearest - cheapest > 1.0 and prices[0] <= cheapest + 1e-6
 
-    def _tesla_live(self, cfg: dict) -> bool:
-        return cfg.get("control") == "tesla" and bool(tesla_ctl.cfg_get(cfg, "tesla_live"))
-
-    def _real_spare_for_car(self, now: datetime, cfgs: list[dict], base_avg: float | None,
-                            car_cfg: dict, car_first: bool = False) -> float:
-        """Spare solar for a live car while the loads are still run by the old automations:
-        what's really spare, less what a higher-priority load still needs to start today."""
-        if base_avg is None:
-            return 0.0
-        spare = base_avg
-        car_priority = float(car_cfg.get("priority", 2))
-        for cfg in cfgs:
-            st = self.loads[cfg["id"]]
-            if st.actual_on:
-                spare -= self._load_power(cfg, st, True)
-            elif float(cfg.get("priority", 9)) < car_priority and not car_first \
-                    and self._wants_solar(now, cfg, st):
-                spare -= float(cfg.get("start_spare_w") or cfg.get("rated_power_w") or 0)
-        return spare
-
     def _car_first_w(self, now: datetime, cfg: dict) -> float:
         """Before `first_until` the car goes ahead of the hot water: the most it can draw is
         held back from it while it's charging or could start on solar. 0 when it can't
@@ -1210,19 +1148,8 @@ class Engine:
                 return 0.0
         return most
 
-    def _wants_solar(self, now: datetime, cfg: dict, st) -> bool:
-        """Would this load still start on solar today if there were room?"""
-        if cfg.get("mode") == "off":
-            return False
-        if st.runtime_actual_s >= float(cfg.get("daily_min_h") or 0) * 3600:
-            return False
-        if st.tank_full_until and st.dt("tank_full_until") and st.dt("tank_full_until") > now:
-            return False
-        hm = now.strftime("%H:%M")
-        return (cfg.get("allowed_start") or "00:00") <= hm < (cfg.get("start_until") or cfg.get("allowed_end") or "24:00")
-
     async def _decide_car(self, now: datetime, cfg: dict, remaining: float, controlled: bool,
-                          shadow: bool, remaining_avg: float | None = None) -> float:
+                          remaining_avg: float | None = None) -> float:
         """Decide the charge current: grid top-up slots first, otherwise spare solar.
 
         Watch-only (no charger yet) works the same way but only reports what it
@@ -1332,7 +1259,7 @@ class Engine:
             ts.new_day(now)  # so yesterday's starts don't hide tonight's first one
             starts = ts.starts
             watts = await self._tesla_apply(now, cfg, target, source, why, here and mode != "off",
-                                            shadow, volts)
+                                            volts)
             if source == "grid" and self.tesla.starts > starts:
                 self.tesla.night_starts += 1
             return watts
@@ -1345,7 +1272,7 @@ class Engine:
                         car.charging_w)
             car.target_a = target
             car.current_changed = now.isoformat()
-            if not shadow and cfg.get("charger_current"):
+            if cfg.get("charger_current"):
                 try:
                     if target:
                         await self.ha.call_service("number", "set_value", cfg["charger_current"],
@@ -1362,18 +1289,13 @@ class Engine:
         return car.target_a * volts
 
     async def _tesla_apply(self, now: datetime, cfg: dict, target: int, source: str, why: str,
-                           can_charge: bool, shadow: bool, volts: float) -> float:
+                           can_charge: bool, volts: float) -> float:
         """Temporary: drive the car's own charge current over the Tesla Fleet API."""
         car, ts = self.car, self.tesla
         if not (car.plugged and car.home):
             ts.ok_since = ts.short_since = None
             car.status, car.source, car.reason = "waiting", "", why
             car.target_a = 0
-            return 0.0
-        if shadow:
-            car.status = "watch"
-            car.source = source if target else ""
-            car.reason = f"Tesla control is off while in shadow mode: {why[0].lower()}{why[1:]}"
             return 0.0
         ts.new_day(now)
         retry = tesla_ctl._since(now, ts.retry_at)
@@ -1644,15 +1566,13 @@ class Engine:
                 if st and hw.hot_mode(cfg) and cfg.get("power_sensor"):
                     ex = self.today.load_extra.get(cfg["id"], {})
                     met = bool(ex.get("hot_at_deadline", ex.get("cutouts")))
-                    self.today.met_actual[cfg["id"]] = self.today.met_virtual[cfg["id"]] = met
+                    self.today.met_actual[cfg["id"]] = met
                 elif st:
                     self.today.met_actual[cfg["id"]] = st.runtime_actual_s >= need
-                    self.today.met_virtual[cfg["id"]] = st.runtime_virtual_s >= need
             self.days.append(asdict(self.today))
         self.today = DaySummary(day=today)
         for st in self.loads.values():
             st.runtime_actual_s = 0.0
-            st.runtime_virtual_s = 0.0
             st.guarantee_latched = False
             st.heat_s_today = 0.0
         self.save_state()
@@ -1706,7 +1626,6 @@ class Engine:
         for cfg in sorted(self.settings.data["loads"], key=lambda c: c.get("priority", 99)):
             st = self.loads.get(cfg["id"]) or LoadState(id=cfg["id"])
             need = float(cfg.get("daily_min_h") or 0)
-            runtime = st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s
             _, _, latest = self._guarantee(self.now(), cfg, st) \
                 if self.ha.config else (None, None, None)
             loads.append({
@@ -1714,11 +1633,9 @@ class Engine:
                 "priority": cfg.get("priority"), "mode": cfg.get("mode", "auto"),
                 "boost_until": st.boost_until,
                 "decision_on": st.virtual_on, "actual_on": st.actual_on,
-                "agree": st.actual_on is None or st.virtual_on == st.actual_on,
                 "status": st.status, "reason": st.reason,
-                "runtime_h": round(runtime / 3600, 2),
+                "runtime_h": round(st.runtime_actual_s / 3600, 2),
                 "runtime_actual_h": round(st.runtime_actual_s / 3600, 2),
-                "runtime_virtual_h": round(st.runtime_virtual_s / 3600, 2),
                 "daily_min_h": need, "deadline": cfg.get("deadline"),
                 "latest_start": latest.isoformat() if latest else None,
                 "power_w": self._measured_w(cfg)

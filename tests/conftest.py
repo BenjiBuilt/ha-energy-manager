@@ -61,10 +61,9 @@ class FakeHA(HAClient):
 class House:
     """Solar minus a base load, plus whatever the real switches draw."""
 
-    def __init__(self, tmp_path, shadow=True, start="2026-12-16T09:00:00", meter=False):
+    def __init__(self, tmp_path, start="2026-12-16T09:00:00", meter=False):
         self.ha = FakeHA()
         self.settings = Settings(os.path.join(tmp_path, "settings.json"))
-        self.settings.data["shadow_mode"] = shadow
         self.settings.data["car"]["enabled"] = False
         self.tariff = Tariff(self.settings.data["energy_plans"])
         self.forecaster = Forecaster(self.ha, self.settings, str(tmp_path))
@@ -113,8 +112,3 @@ class House:
 @pytest.fixture
 def house(tmp_path):
     return House(tmp_path)
-
-
-@pytest.fixture
-def live_house(tmp_path):
-    return House(tmp_path, shadow=False)

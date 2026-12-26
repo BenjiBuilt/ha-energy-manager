@@ -39,7 +39,6 @@ DEFAULTS = {
     "tesla_current": "number.front_yard_tessy_charge_current",
     "tesla_switch": "switch.front_yard_tessy_charge",
     "tesla_voltage": "sensor.front_yard_tessy_charger_voltage",
-    "tesla_live": True,  # control the car even while the rest of Energy Manager is in shadow mode
     "tesla_min_a": 5,
     "tesla_max_a": 15,  # the portable charger's limit
     "tesla_deadband_a": 2,

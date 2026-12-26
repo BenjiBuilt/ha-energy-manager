@@ -4,16 +4,9 @@ Energy Manager runs your flexible loads (hot water, pool pump and, once a smart 
 
 The decisions are plain rules you can read and change. Every decision is logged with the reason for it.
 
-## First start: shadow mode
+## First start
 
-The app starts in **shadow mode**. It watches the house and decides what it *would* do, but switches nothing. Your existing automations keep running the hot water and pool. The **Shadow report** tab compares, day by day, what your automations did with what Energy Manager would have done, including the grid energy and cost difference.
-
-When you're happy:
-
-1. Turn off the old automations (HWS solar control and Pool pump solar control) so two systems don't fight over the same switches.
-2. On the Shadow report tab choose **Go live** and confirm.
-
-You can go back to shadow mode at any time from the same tab.
+Energy Manager controls the loads as soon as it's running. Turn off any other automation that switches the same hot water, pool pump or car first, so two systems don't fight over them. To take one load away from it, set that load to **Off** (or **On**) on the Now page.
 
 ## How a load is decided
 
@@ -47,8 +40,6 @@ The element is metered by a Shelly EM Gen4 at the tank (CT on the element, DS18B
 
 **Heat loss.** Overnight cooling of the top of the tank, with the tank size set, gives the standing loss in watts and today's hot water use.
 
-**Comparison with the old automations (temporary).** While live, the old hot water and pool rules run alongside as a simulation that never switches anything. The Compare page shows, day by day, run times, grid import and export and cost for what Energy Manager really did against what the old rules would have done, and `sensor.energy_manager_vs_old_rules` has today's difference. Turn it off with `compare_old` when it has served its purpose.
-
 ## Car charging
 
 Settings → Car holds the week: for each day, when the car leaves and the minimum charge it needs by then. Energy Manager:
@@ -63,13 +54,13 @@ Until the Sigenergy charger is connected (control `none`), nothing is switched: 
 
 ## Pages
 
-- **Now**: power flow, managed loads with their reasons and mode controls, car, solar forecast.
-- **Today**: today's KPIs, power curve, grid, energy by hour, solar by array against forecast, when the loads ran, where the energy went and what it cost. Use the arrows to look at earlier days.
+- **Now**: power flow, what's using power now, managed loads with their reasons and mode controls, car, solar forecast.
+- **Today**: today's KPIs, power curve, grid, energy by hour, solar by array against forecast, when the loads ran, where the energy went and what it cost. Use the arrows to look at earlier days. Small monitored devices can be left out of it (Settings → Monitored devices → Leave out of the Today page): they count in "Everything else" there, and still show under Using now and in History.
 - **History**: day, week, month and year, compared with the previous period.
 - **Plan**: today or tomorrow in plain terms: whether there's enough sun, when the hot water, pool and car should run and whether any of it needs the grid, plus the best times to use power.
 - **Car** (shown with the car's name): the car's battery against its charge limit and next target, what it's doing and why, mode, trip charge and take-over. It also has the next need and the week ahead, and the Tesla connection with commands, wake-ups and API cost today. Two charts show the last two days of battery level and charging power, and 14 days of charging split into spare solar, off-peak grid and peak grid, with cost. "Charging by day" comes from the car's energy-added reports matched against the grid meter in 5-minute steps. Daytime charging counts as grid only up to what the house was importing at the time, and solar is costed at the feed-in rate it would otherwise have earned.
 - **Battery & plans**: your last 12 months replayed hour by hour with a battery in place. Shows the yearly bill with and without it, savings for 1 to 5 Sigenergy modules (or a custom size), payback from the price you enter, month by month, and where the saving comes from. It also costs every plan you've entered on the same year, with and without the battery, car included. See "Battery and plan what-if" below.
-- **Shadow report** and **Decision log**.
+- **Decision log**: every decision, when it was made and why.
 - **Settings**: devices, rules, car, solar arrays and forecasts, monitored devices, energy plans and (later) the battery.
 
 ## Energy plans
@@ -87,9 +78,7 @@ Every change is a Tesla Fleet API command, which uses up the $10 monthly allowan
 - **Stop:** after 3 minutes short, once it has charged for at least 5 minutes. After a stop it waits 20 minutes before starting again.
 - **Why so strict:** on an 8c off-peak plan, a kWh of solar in the car saves only 5c (8c minus the 3c feed-in), while a kWh bought at peak instead of off-peak costs 22c more. Solar charging only pays when at least ~81% of it is solar. Over 17–21 Dec the looser rules managed 72%.
 - **Daily limits:** at most 40 commands and 4 starts. The last command is kept back so charging can always be stopped.
-- **Live:** it runs even while the rest of the app is in shadow mode.
 - **Car first in the morning:** until "Car before the hot water until" (Settings → Car, default 11:00) the car gets spare solar first: the most it can draw (15 A, about 3.6 kW) is held back from the hot water while it's charging or could start, and the hot water only starts on what's left over (if it's already heating and there isn't enough for both, it makes way). If the car charging first would make the house import, the hot water sheds, not the car. From 11:00 the hot water comes first until the tank is hot, and the car gets what's left. Away, unplugged, at the solar ceiling or out of starts, nothing is held back. The hot water's own guarantees (pre-heat, hot by 15:00) are unchanged.
-- **Hot water first:** while the old automations run the loads, it keeps back the hot water's start threshold until the hot water has had its daily minimum.
 - **Top-ups to the weekly minimum (the car's own schedule is off):** in Smart mode Energy Manager charges from the grid only when the car would otherwise be under its next minimum (Settings → Car → weekly needs, e.g. 45% by 7 am on weekdays, or a trip charge). It charges at full current (15 A) in the cheapest hours before that deadline: off-peak first, starting when off-peak begins, and stops as soon as the minimum is there. If off-peak can't reach it, it carries on into dearer hours closest to the deadline. A bigger minimum the next day (Saturday's 80%) can need some of tonight's off-peak too. At most two starts per minimum; a top-up stopped from the car or the Tesla app isn't restarted before that deadline. Above the minimum the car only takes spare solar, up to the solar ceiling.
 - **The car's own start at plug-in:** with no schedule, the car starts charging the moment it's plugged in. Energy Manager takes that charge over: it stops it straight away unless there's spare solar (then it follows solar) or a top-up is due (then it becomes the top-up). A charge started from the Tesla app after that is left alone. Use Fast mode to charge at peak.
 - **Overnight full current for someone else's charge:** if a charge started in the Tesla app runs into off-peak, Energy Manager sets it to full current (15 A), at most once a night.
@@ -128,7 +117,7 @@ The app reads the forecasts already in Home Assistant's Energy settings (Solcast
 ## Sensors it publishes
 
 - `sensor.energy_manager_spare_solar`
-- `sensor.energy_manager_status` (shadow or live)
+- `sensor.energy_manager_status` (`live`, with whether the grid meter has gone quiet)
 - `sensor.energy_manager_hot_water`, `sensor.energy_manager_pool` (state plus reason, decision and run time)
 - `sensor.energy_manager_car`
 - `sensor.energy_manager_import_price`, `sensor.energy_manager_export_price`

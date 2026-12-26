@@ -82,7 +82,6 @@ const CAR = [
   ["first_until", "Car before the hot water until", "time", "Before this time spare solar goes to the car first and the hot water gets what's left over. After it the hot water comes first (until the tank is hot). Blank = hot water always first"],
   ["efficiency", "Charging efficiency", "num", "Battery kWh per kWh from the wall, about 0.9"],
   ["control", "Charger control", "select:none|ocpp|tesla", "“none” watches only. “tesla” sets the car's own charge current through the Tesla Fleet integration (temporary, for the portable charger). Choose OCPP once the Sigenergy charger is set up"],
-  ["tesla_live", "Tesla: control even in shadow mode", "bool", "The car isn't run by any other automation, so it can be live while the other loads are still in shadow"],
   ["tesla_min_a", "Tesla: minimum current (A)", "num"],
   ["tesla_max_a", "Tesla: maximum current (A)", "num", "15 A for the portable charger"],
   ["tesla_up_s", "Tesla: raise the current at most every (s)", "num"],
@@ -120,7 +119,8 @@ const DEVICE = [
   ["name", "Name", "text"],
   ["power", "Power sensor", "entity:sensor"],
   ["energy", "Energy sensor (optional)", "entity:sensor"],
-  ["icon", "Icon", "select:server|ac|plug|car|water|pool|other"],
+  ["icon", "Icon", "select:server|ac|plug|car|water|pool|shed|other"],
+  ["hide_today", "Leave out of the Today page", "bool", "For small loads. It still shows under Using now and in History; on Today it counts in “Everything else”"],
 ];
 
 const BATTERY = [

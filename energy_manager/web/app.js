@@ -56,7 +56,6 @@ EM.updateHeader = (live) => {
   }
   const mode = EM.$("#mode-pill");
   if (!live.connected) { mode.className = "pill bad"; mode.innerHTML = `<span class="dot"></span><span>Offline</span>`; }
-  else if (live.shadow) { mode.className = "pill shadow"; mode.innerHTML = `<span class="dot"></span><span>Shadow mode</span>`; }
   else { mode.className = "pill live"; mode.innerHTML = `<span class="dot"></span><span>Live</span>`; }
   const t = live.tariff;
   const next = t.next ? ` · ${EM.fmtPrice(t.next.import_c)} from ${EM.time(t.next.t)}` : "";

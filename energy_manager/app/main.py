@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import signal
 from datetime import datetime
 
 from aiohttp import web
 
 from . import __version__
-from .compare import OldRulesEngine
 from .engine import Engine
 from .forecast import Forecaster
 from .ha import HAClient
@@ -38,8 +38,8 @@ class AppState:
         self.engine = Engine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
         self.planner = Planner(self.ha, self.settings, self.tariff, self.forecaster, self.engine)
         self.engine.planner = self.planner  # the off-peak pre-heat reads today's plan
-        # Temporary: the old automations' rules, simulated alongside while the app is live
-        self.old_rules = OldRulesEngine(self.ha, self.settings, self.tariff, self.forecaster, DATA_DIR)
+        # Left over from the comparison with the old automations (removed in 0.17.0)
+        shutil.rmtree(os.path.join(DATA_DIR, "old_rules"), ignore_errors=True)
         self.history = History(self.ha, self.settings, self.tariff, self.forecaster)
         # Metered energy everywhere: the loads' learned draw for hours before their meters,
         # and the car's own charging taken out of the planner's baseline
@@ -68,18 +68,9 @@ class AppState:
         if self.ha.connected.is_set():
             await self.ha.refresh_states()
 
-    @property
-    def comparing(self) -> bool:
-        return bool(self.settings.data.get("compare_old")) and not self.settings.shadow
-
     async def cycle(self) -> None:
         async with self._lock:
             await self.engine.tick()
-            if self.comparing:
-                try:
-                    await self.old_rules.tick()
-                except Exception:  # noqa: BLE001
-                    _LOGGER.exception("Old-rules comparison failed")
             await self.publish()
 
     # ------------------------------------------------------------- publishing
@@ -104,22 +95,9 @@ class AppState:
                          "state_class": "measurement", "friendly_name": "Energy Manager spare solar",
                          "icon": "mdi:solar-power"})
         await self._pub("sensor.energy_manager_status",
-                        "shadow" if self.settings.shadow else "live",
+                        "live",
                         {**base, "friendly_name": "Energy Manager mode", "icon": "mdi:robot",
                          "stale": snap.get("stale")})
-        if self.comparing and self.old_rules.today:
-            t = self.old_rules.today
-            await self._pub("sensor.energy_manager_vs_old_rules",
-                            round((t.virtual_cost_c - t.actual_cost_c) / 100, 2),
-                            {**base, "unit_of_measurement": "$", "friendly_name":
-                             "Energy Manager saving vs old automations today", "icon": "mdi:scale-balance",
-                             "new_cost_c": round(t.actual_cost_c, 1), "old_rules_cost_c": round(t.virtual_cost_c, 1),
-                             "new_import_kwh": round(t.actual_import_wh / 1000, 2),
-                             "old_rules_import_kwh": round(t.virtual_import_wh / 1000, 2),
-                             "new_export_kwh": round(t.actual_export_wh / 1000, 2),
-                             "old_rules_export_kwh": round(t.virtual_export_wh / 1000, 2),
-                             **{f"{k}_h_new": round(v / 3600, 2) for k, v in t.load_actual_s.items()},
-                             **{f"{k}_h_old_rules": round(v / 3600, 2) for k, v in t.load_virtual_s.items()}})
         alerts = [a for load in status["loads"] for a in (load.get("hot") or {}).get("alerts", [])]
         await self._pub("sensor.energy_manager_alerts", len(alerts),
                         {**base, "friendly_name": "Energy Manager alerts", "icon": "mdi:alert-circle-outline",
@@ -179,7 +157,6 @@ class AppState:
     async def control_loop(self) -> None:
         await self.ha.connected.wait()
         await self.engine.seed_runtimes()
-        await self.old_rules.seed_runtimes()
         while True:
             try:
                 if self.ha.connected.is_set():
@@ -206,7 +183,6 @@ class AppState:
                 self.planner.build()
                 n += 1
                 self.engine.save_state()
-                self.old_rules.save_state()
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Forecast/plan refresh failed")
             await asyncio.sleep(900)
@@ -235,7 +211,7 @@ async def run() -> None:
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
-    _LOGGER.info("UI on port %s; %s mode", PORT, "shadow" if state.settings.shadow else "LIVE")
+    _LOGGER.info("UI on port %s", PORT)
     tasks = [asyncio.create_task(state.control_loop()), asyncio.create_task(state.slow_loop())]
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

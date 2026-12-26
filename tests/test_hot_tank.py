@@ -26,7 +26,7 @@ def _plan(h, solar_h, need_h=3.0):
 
 
 async def test_hot_once_thermostat_cuts_out_today(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True)
+    h = House(tmp_path, meter=True)
     _hot_mode(h)
     h.solar_w = 6000
     await h.run(300)
@@ -40,7 +40,7 @@ async def test_hot_once_thermostat_cuts_out_today(tmp_path):
 
 
 async def test_deadline_heats_until_thermostat_when_not_hot(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T11:20:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T11:20:00")
     _hot_mode(h)  # 315 L tank: a reheat is about 12.8 kWh, 3.5 h at 3.7 kW -> latest start ~11:32
     h.settings.data["loads"][0]["noon_check"]["enabled"] = False
     h.solar_w = 0
@@ -54,7 +54,7 @@ async def test_deadline_heats_until_thermostat_when_not_hot(tmp_path):
 
 
 async def test_use_after_hot_needs_heat_again(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T10:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T10:00:00")
     _hot_mode(h)
     h.temp_c = 58.0
     h.solar_w = 6000
@@ -72,7 +72,7 @@ async def test_use_after_hot_needs_heat_again(tmp_path):
 
 
 async def test_poor_forecast_preheats_80_percent_late(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T00:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T00:00:00")
     _hot_mode(h)
     _plan(h, solar_h=1.0)  # solar covers 1 of 3 h
     await h.run(60)
@@ -92,7 +92,7 @@ async def test_poor_forecast_preheats_80_percent_late(tmp_path):
 
 
 async def test_good_forecast_no_preheat(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T00:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T00:00:00")
     _hot_mode(h)
     _plan(h, solar_h=3.0)
     await h.run(60)
@@ -100,7 +100,7 @@ async def test_good_forecast_no_preheat(tmp_path):
 
 
 async def test_reheat_estimate_learns_from_the_meter(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True)
+    h = House(tmp_path, meter=True)
     hw_cfg = _hot_mode(h)
     from app import hotwater as hw
     h.engine.days = [{"load_kwh": {"hot_water": v}} for v in (7.0, 8.0, 9.0, 8.5)]
@@ -109,7 +109,7 @@ async def test_reheat_estimate_learns_from_the_meter(tmp_path):
 
 
 async def test_alert_element_fault_sends_once(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T10:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T10:00:00")
     _hot_mode(h)
     h.temp_c = 30.0
     h.hws_draws = False  # relay on, nothing drawn, tank cold
@@ -124,7 +124,7 @@ async def test_alert_element_fault_sends_once(tmp_path):
 
 
 async def test_alert_over_temperature(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T10:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T10:00:00")
     _hot_mode(h)
     h.temp_c = 79.0
     await h.run(30)
@@ -132,7 +132,7 @@ async def test_alert_over_temperature(tmp_path):
 
 
 async def test_overnight_loss(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T21:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T21:00:00")
     _hot_mode(h, notify=False)
     h.solar_w = 0
     h.temp_c = 60.0
@@ -148,7 +148,7 @@ async def test_overnight_loss(tmp_path):
 
 
 async def test_hot_tank_relay_stays_off_for_small_draws(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T08:00:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T08:00:00")
     _hot_mode(h)
     h.temp_c = 60.0
     h.solar_w = 9000
@@ -168,7 +168,7 @@ async def test_hot_tank_relay_stays_off_for_small_draws(tmp_path):
 
 
 async def test_afternoon_top_up_once(tmp_path):
-    h = House(tmp_path, shadow=False, meter=True, start="2026-12-16T11:50:00")
+    h = House(tmp_path, meter=True, start="2026-12-16T11:50:00")
     _hot_mode(h)
     from app.engine import LoadState
     st = h.engine.loads.setdefault("hot_water", LoadState(id="hot_water"))

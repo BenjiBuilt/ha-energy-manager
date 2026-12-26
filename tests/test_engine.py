@@ -13,7 +13,7 @@ async def test_hot_water_starts_on_enough_spare_after_hold(house):
     assert not house.load("hot_water").virtual_on  # still holding (30 s)
     await house.run(130)  # 2-minute average needs to catch up too
     assert house.load("hot_water").virtual_on
-    assert house.ha.calls == []  # shadow mode never switches anything
+    assert ("switch", "turn_on", HWS, None) in house.ha.calls
 
 
 async def test_not_enough_spare_waits_and_pool_gets_it(house):
@@ -24,7 +24,7 @@ async def test_not_enough_spare_waits_and_pool_gets_it(house):
     assert house.load("pool").virtual_on
 
 
-async def test_sheds_when_virtual_import_over_limit(house):
+async def test_sheds_when_import_over_limit(house):
     house.solar_w = 5000
     await house.run(600)
     assert house.load("hot_water").virtual_on
@@ -83,7 +83,7 @@ async def test_no_new_solar_starts_after_cut_off(tmp_path):
     h = House(tmp_path, start="2026-12-16T17:35:00")
     h.solar_w = 6000
     from app.engine import LoadState
-    h.engine.loads["hot_water"] = LoadState(id="hot_water", runtime_virtual_s=3 * 3600)
+    h.engine.loads["hot_water"] = LoadState(id="hot_water", runtime_actual_s=3 * 3600)
     await h.run(300)
     assert not h.load("hot_water").virtual_on
 
@@ -96,8 +96,8 @@ async def test_outside_hours_forces_off(tmp_path):
     assert "Outside its hours" in h.load("pool").reason
 
 
-async def test_live_mode_switches_and_follows(live_house):
-    h = live_house
+async def test_live_mode_switches_and_follows(house):
+    h = house
     h.solar_w = 5000
     await h.run(200)
     assert (("switch", "turn_on", HWS, None) in h.ha.calls)
@@ -107,8 +107,8 @@ async def test_live_mode_switches_and_follows(live_house):
     assert h.ha.state(HWS) == "on"
 
 
-async def test_live_mode_respects_manual_off(live_house):
-    h = live_house
+async def test_live_mode_respects_manual_off(house):
+    h = house
     h.solar_w = 6000
     h.engine.set_mode("hot_water", "off")
     await h.run(300)
@@ -116,8 +116,8 @@ async def test_live_mode_respects_manual_off(live_house):
     assert h.load("hot_water").status == "manual"
 
 
-async def test_boost_runs_then_returns_to_auto(live_house):
-    h = live_house
+async def test_boost_runs_then_returns_to_auto(house):
+    h = house
     h.solar_w = 0
     h.engine.set_mode("pool", "boost")
     await h.run(20)
@@ -126,8 +126,8 @@ async def test_boost_runs_then_returns_to_auto(live_house):
     assert h.load("pool").boost_until is None
 
 
-async def test_thermostat_inference_marks_tank_hot(live_house):
-    h = live_house
+async def test_thermostat_inference_marks_tank_hot(house):
+    h = house
     h.hws_draws = False  # thermostat already satisfied
     h.solar_w = 5000
     await h.run(200)
@@ -192,6 +192,10 @@ async def test_a_long_dropout_stops_counting_after_three_hours(tmp_path):
     await h.run(60)
     before = h.load("pool").runtime_actual_s
     h.ha.put(POOL, "unavailable")
+
+    async def no_answer(*a, **k):  # a plug that has dropped out doesn't act on commands
+        return None
+    h.ha.call_service = no_answer
     await h.run(5 * 3600, step=60)
     counted = h.load("pool").runtime_actual_s - before
     assert 3 * 3600 - 120 <= counted <= 3 * 3600 + 120

@@ -164,8 +164,8 @@ class TeslaHouse(House):
     CUR = "number.front_yard_tessy_charge_current"
     SW = "switch.front_yard_tessy_charge"
 
-    def __init__(self, tmp_path, start, shadow=True):
-        super().__init__(tmp_path, shadow=shadow, start=start)
+    def __init__(self, tmp_path, start):
+        super().__init__(tmp_path, start=start)
         c = self.settings.data["car"]
         c.update(enabled=True, control="tesla", mode="solar_min",
                  battery="sensor.car_soc", plugged="binary_sensor.car_plugged",
@@ -205,30 +205,6 @@ class TeslaHouse(House):
 
 def tesla_calls(h):
     return [c for c in h.ha.calls if c[2] in (TeslaHouse.CUR, TeslaHouse.SW)]
-
-
-@pytest.mark.asyncio
-async def test_live_car_in_shadow_mode_leaves_room_for_the_hot_water(tmp_path):
-    h = TeslaHouse(tmp_path, "2026-12-17T09:00:00")
-    h.settings.data["car"]["first_until"] = ""  # hot water first all day
-    h.solar_w = 6500  # 6 kW spare, hot water not run yet today
-    await h.run(900)
-    calls = tesla_calls(h)
-    assert ("switch", "turn_on", TeslaHouse.SW, None) in calls
-    amps = h.ha.number(TeslaHouse.CUR)
-    # 6 kW spare less the 4.2 kW the hot water needs to start, less a small buffer
-    assert 5 <= amps <= 7
-    assert h.engine.car.status == "charging"
-
-
-@pytest.mark.asyncio
-async def test_nothing_sent_when_tesla_control_isnt_live(tmp_path):
-    h = TeslaHouse(tmp_path, "2026-12-17T09:00:00")
-    h.settings.data["car"]["tesla_live"] = False
-    h.solar_w = 9000
-    await h.run(900)
-    assert tesla_calls(h) == []
-    assert "shadow" in h.engine.car.reason
 
 
 @pytest.mark.asyncio

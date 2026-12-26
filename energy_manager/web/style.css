@@ -27,7 +27,7 @@
   --warn: #fbb315;
   --serious: #f18a59;
   --bad: #dc3c3d;
-  --shadow-tint: #6a4ce2;
+  --decided-tint: #6a4ce2;
   --track: #e7eaf0;
   --cloud: #c9d1de;
   --moon: #9aa6c4;
@@ -58,7 +58,7 @@
     --export: #9887ef;
     --home: #00a888;
     --good-ink: #53c556;
-    --shadow-tint: #9887ef;
+    --decided-tint: #9887ef;
     --track: #222c42;
     --cloud: #6f7d98;
     --moon: #c9d3ee;
@@ -84,7 +84,7 @@
   --export: #9887ef;
   --home: #00a888;
   --good-ink: #53c556;
-  --shadow-tint: #9887ef;
+  --decided-tint: #9887ef;
   --track: #222c42;
   --cloud: #6f7d98;
   --moon: #c9d3ee;
@@ -112,8 +112,6 @@ a { color: var(--accent); }
 .brand .spacer { flex: 1; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); background: var(--surface); white-space: nowrap; }
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
-.pill.shadow { border-color: color-mix(in srgb, var(--shadow-tint) 45%, transparent); color: var(--shadow-tint); background: color-mix(in srgb, var(--shadow-tint) 8%, var(--surface)); }
-.pill.shadow .dot { background: var(--shadow-tint); }
 .pill.live .dot { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
 .pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .pill.bad .dot { background: var(--bad); }
@@ -130,7 +128,6 @@ nav.tabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
 
 main { max-width: 1320px; margin: 0 auto; padding: 20px; }
 .banner { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: var(--r); margin-bottom: var(--gap); border: 1px solid var(--line); background: var(--surface); }
-.banner.shadow { border-color: color-mix(in srgb, var(--shadow-tint) 35%, transparent); background: color-mix(in srgb, var(--shadow-tint) 6%, var(--surface)); }
 .banner.error { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 6%, var(--surface)); }
 .banner .b-title { font-weight: 600; }
 .banner .b-body { color: var(--ink-2); }
@@ -213,7 +210,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px; }
 .progress { margin-top: 10px; }
 .bar { height: 8px; background: var(--surface-2); border-radius: 99px; position: relative; overflow: hidden; border: 1px solid var(--line); }
 .bar > span { position: absolute; inset: 0 auto 0 0; background: var(--home); border-radius: 99px; }
-.bar > span.v { background: transparent; border: 2px solid var(--shadow-tint); border-radius: 99px; }
 .progress-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 4px; gap: 8px; flex-wrap: wrap; }
 .compare { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
 .compare b { font-weight: 600; }
@@ -234,7 +230,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .legend i.line { height: 2px; border-radius: 1px; width: 14px; }
 .legend i.dash { height: 0; width: 14px; border-top: 2px dashed var(--forecast); border-radius: 0; }
-.legend i.outline { background: transparent !important; border: 2px solid var(--shadow-tint); }
+.legend i.outline { background: transparent !important; border: 2px solid var(--decided-tint); }
 .tip {
   position: absolute; pointer-events: none; z-index: 5; background: var(--surface); color: var(--ink);
   border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px;
@@ -286,7 +282,7 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 .tl-track { position: relative; height: 30px; background: var(--surface-2); border-radius: 6px; border: 1px solid var(--line); }
 .tl-track .a { position: absolute; top: 3px; height: 11px; background: var(--home); border-radius: 3px; }
 .tl-track .h { position: absolute; top: 5px; height: 7px; background: var(--solar-1); border-radius: 2px; }
-.tl-track .d { position: absolute; bottom: 3px; height: 11px; border: 2px solid var(--shadow-tint); border-radius: 3px; background: color-mix(in srgb, var(--shadow-tint) 12%, transparent); }
+.tl-track .d { position: absolute; bottom: 3px; height: 11px; border: 2px solid var(--decided-tint); border-radius: 3px; background: color-mix(in srgb, var(--decided-tint) 12%, transparent); }
 .tl-axis { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
 .tl-axis .ticks { position: relative; height: 16px; font-size: 11px; color: var(--ink-3); }
 .tl-axis .ticks span { position: absolute; transform: translateX(-50%); }
@@ -305,8 +301,6 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 
 .strip { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 13px; color: var(--ink-2); border: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
 .strip b { color: var(--ink); }
-.strip.shadow { border-color: color-mix(in srgb, var(--shadow-tint) 35%, transparent); background: color-mix(in srgb, var(--shadow-tint) 9%, var(--surface)); }
-.strip.shadow .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--shadow-tint); box-shadow: 0 0 0 4px color-mix(in srgb, var(--shadow-tint) 22%, transparent); }
 .strip.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 .strip a { margin-left: auto; text-decoration: none; font-weight: 500; }
 
@@ -424,7 +418,6 @@ body.tablet main { padding-bottom: 96px; }
   body.tablet nav.tabs a { padding: 12px 11px; }
   body.tablet .brand { order: 2; flex-wrap: nowrap; gap: 8px; }
   /* Now page: everything at a glance on the wall tablet */
-  body.tablet .strip.shadow { display: none; }  /* the header pill says it, and links to the report */
   body.tablet .now-grid { gap: 12px; }
   body.tablet .now-hero { position: relative; padding: 10px 14px; }
   body.tablet .now-hero > .panel-head { position: absolute; top: 12px; left: 16px; margin: 0; z-index: 1; }
@@ -648,7 +641,6 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
   .brand h1 { font-size: 16px; }
   .brand .spacer { flex-basis: 0; }
   .price-pill .pp-next { display: none; }  /* the price strip under the gauge has the details */
-  .strip.shadow { display: none; }  /* the "Shadow mode" pill says it, and links to the report */
   nav.tabs { margin-top: 4px; }
   nav.tabs a { padding: 10px 11px; }
   main { padding: 12px; }

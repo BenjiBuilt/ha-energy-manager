@@ -96,7 +96,6 @@ class Api:
             "time": now.isoformat(timespec="seconds"),
             "version": __version__,
             "connected": ha.connected.is_set(),
-            "shadow": s.settings.shadow,
             "user": _user(request),
             "solar": solar, "solar_w": solar_w, "grid_w": grid, "house_w": house_w,
             "devices": devices,
@@ -374,19 +373,6 @@ class Api:
             rows = [r for r in rows if r.get("load") == load]
         return web.json_response({"rows": rows[-2000:][::-1]})
 
-    async def shadow_report(self, request: web.Request) -> web.Response:
-        eng = self.s.engine
-        days = list(eng.days[-30:])
-        if eng.today:
-            from dataclasses import asdict
-            days.append(asdict(eng.today))
-        return web.json_response({"days": days[::-1]})
-
-    async def compare(self, request: web.Request) -> web.Response:
-        """Old automations' rules (simulated) against what Energy Manager really did."""
-        rep = self.s.old_rules.report() if self.s.settings.data.get("compare_old") else {"days": []}
-        return web.json_response({**rep, "enabled": bool(self.s.settings.data.get("compare_old"))})
-
     # -------------------------------------------------------------- commands
     async def set_mode(self, request: web.Request) -> web.Response:
         load_id = request.match_info["load"]
@@ -432,29 +418,13 @@ class Api:
         await self.s.cycle()
         return web.json_response({"message": msg, "car": self.s.engine.status()["car"]})
 
-    async def set_shadow(self, request: web.Request) -> web.Response:
-        body = await request.json()
-        enabled = bool(body.get("enabled"))
-        self.s.settings.update({"shadow_mode": enabled})
-        eng = self.s.engine
-        now = datetime.now(eng.tz)
-        if not enabled:
-            # Going live: start from what the switches are doing now
-            for st in eng.loads.values():
-                if st.actual_on is not None:
-                    st.virtual_on = st.actual_on
-        eng.record(now, "app", "shadow" if enabled else "live",
-                   "Shadow mode on: watching only" if enabled
-                   else "Live: Energy Manager now controls the loads", None, _user(request))
-        return web.json_response({"shadow": enabled})
-
     async def get_settings(self, request: web.Request) -> web.Response:
         return web.json_response({"settings": self.s.settings.data, "defaults": DEFAULTS})
 
     async def put_settings(self, request: web.Request) -> web.Response:
         body = await request.json()
         section, value = body.get("section"), body.get("value")
-        if section not in DEFAULTS or section in ("version", "shadow_mode"):
+        if section not in DEFAULTS or section == "version":
             raise web.HTTPBadRequest(text="unknown section")
         if section == "energy_plans":
             from .tariff import Tariff
@@ -513,9 +483,6 @@ def build_app(app_state) -> web.Application:
     r.add_get("/api/plan", api.plan)
     r.add_get("/api/timeline", api.timeline)
     r.add_get("/api/log", api.log)
-    r.add_get("/api/shadow", api.shadow_report)
-    r.add_post("/api/shadow", api.set_shadow)
-    r.add_get("/api/compare", api.compare)
     r.add_post("/api/loads/{load}/mode", api.set_mode)
     r.add_post("/api/car/trip", api.set_trip)
     r.add_post("/api/car/takeover", api.car_take_over)

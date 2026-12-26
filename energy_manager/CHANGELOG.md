@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0
+
+Shadow mode is gone, and the shed is metered.
+
+- **No more shadow mode:** the Compare page, the switch back to shadow mode, the simulation of the old hot water and pool rules, `sensor.energy_manager_vs_old_rules` and the "control even in shadow mode" setting are removed. Energy Manager is simply live. How it decides hasn't changed.
+- The Live pill in the header opens the Decision log.
+- **Shed** (lights and the inverter fan together, from the Shelly 2PM Gen4) under Using now and in History.
+- **Settings → Monitored devices:** "Leave out of the Today page" for small loads, which count in "Everything else" there (on for the shed), and a shed icon.
+- Old settings and the comparison's saved data are cleaned up at the first start.
+
 ## 0.16.2
 
 - Wall tablet: tapping a settings field brought up the on-screen keyboard, which resized the page, which re-rendered it and threw the field away. Pages now only re-lay out when the width changes, and never while a field is being typed in (the auto-refresh and the new-version reload wait too).

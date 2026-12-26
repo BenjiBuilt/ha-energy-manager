@@ -219,19 +219,18 @@ function modeSeg(id, mode, boosting, modes) {
     `<button data-load="${esc(id)}" data-mode="${k}" class="${(k === "boost" ? boosting : k === mode && !boosting) ? "on" : ""} ${k === "boost" ? "boost" : ""}">${v}</button>`).join("")}</div>`;
 }
 
-function loadTile(l, shadow) {
+function loadTile(l) {
   const boosting = !!l.boost_until;
   // Metered hot water ("hot" mode) has no hours target: its dial is the tank itself
   const hotMode = l.hot && l.hot.mode === "hot";
   const need = hotMode ? 0 : (l.daily_min_h || 0);
-  const runtime = shadow ? l.runtime_virtual_h : l.runtime_actual_h;
+  const runtime = l.runtime_actual_h;
   const [statusText, statusTone] = STATUS[l.status] || [l.status, ""];
   const on = l.actual_on;
   const hot = l.tank_full_until && new Date(l.tank_full_until) > new Date();
   const drawing = on && l.heating !== false;
   const ringSvg = hotMode ? tankDial(l) : need ? `<svg viewBox="0 0 96 96" class="tile-ring">
       ${ring(48, 48, 40, [{ v: hotMode ? runtime : l.runtime_actual_h, colour: "var(--home)" }], need, 8)}
-      ${shadow ? `<circle cx="48" cy="48" r="29" fill="none" stroke="var(--track)" stroke-width="4"/>${ring(48, 48, 29, [{ v: l.runtime_virtual_h, colour: "var(--shadow-tint)" }], need, 4).replace(/<circle[^>]*var\(--track\)[^>]*\/>/, "")}` : ""}
       <text x="48" y="48" text-anchor="middle" class="ring-val">${runtime >= need ? "✓" : runtime.toFixed(1)}</text>
       <text x="48" y="63" text-anchor="middle" class="ring-sub">${runtime >= need ? (hotMode ? "hot" : "done") : `of ${need} h`}</text></svg>` : "";
   return `<div class="tile ${drawing ? "is-on" : ""}">
@@ -249,7 +248,6 @@ function loadTile(l, shadow) {
           : need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
         ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
         ${l.hot ? hotMeta(l.hot) : ""}
-        ${shadow ? `<div class="tile-meta"><span class="key-dot" style="background:var(--home)"></span>Ran ${fmtH(l.runtime_actual_h)} <span class="key-dot" style="background:var(--shadow-tint)"></span>App ${fmtH(l.runtime_virtual_h)} · ${l.agree ? '<span class="agree">agrees now</span>' : `<span class="disagree">app says ${l.decision_on ? "on" : "off"}</span>`}</div>` : ""}
       </div>
     </div>
     ${modeSeg(l.id, l.mode, boosting, MODE_LABELS)}
@@ -420,7 +418,6 @@ EM.pages.now = {
   async render(main) {
     const live = await api("api/live");
     EM.updateHeader(live);
-    const shadow = live.shadow;
     if (!main.querySelector("#now-flow")) {
       lastSig = null; lastPowerT = 0;
       main.innerHTML = `
@@ -440,7 +437,7 @@ EM.pages.now = {
     EM.state.carMode = EM.state.settings?.car?.mode;
     $("#now-banner").innerHTML = !live.connected
       ? `<div class="strip bad"><b>Not connected to Home Assistant.</b> Retrying; nothing is switched meanwhile.</div>`
-      : shadow ? `<div class="strip shadow"><span class="dot"></span><b>Shadow mode</b> Energy Manager is watching and deciding, but your existing automations still switch the loads. <a href="#/shadow">See how they compare →</a></div>` : "";
+      : "";
     const m = flowModel(live);
     const sig = flowSignature(m) + "|" + (live.solar || []).length;
     if (sig !== lastSig) {
@@ -461,7 +458,7 @@ EM.pages.now = {
     $("#now-using").innerHTML = usingNow(live);
     $("#now-gauge").innerHTML = gauge(live);
     EM.state.lastCar = live.engine.car;
-    $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l, shadow)).join("") + carTile(live.engine.car, live.engine.tesla);
+    $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l)).join("") + carTile(live.engine.car, live.engine.tesla);
 
     // slower data
     const today = EM.today();

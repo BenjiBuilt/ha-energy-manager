@@ -160,7 +160,7 @@ class Planner:
                 else:
                     runtime_h = min(st.heat_s_today / 3600, need_h)
         elif st:
-            runtime_h = (st.runtime_virtual_s if self.settings.shadow else st.runtime_actual_s) / 3600
+            runtime_h = st.runtime_actual_s / 3600
         power = self.engine.typical_power_w(cfg)
         # Hourly-average spare the engine needs to start the load, and to keep it running
         start_w = max(power * 0.9, float(cfg.get("start_spare_w") or 0) * 0.9)
