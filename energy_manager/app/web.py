@@ -48,6 +48,41 @@ async def guard(request: web.Request, handler):
         return web.json_response({"error": str(err)}, status=500)
 
 
+def _resample(rows: list[dict], start: datetime, end: datetime, how: str, step_min: int = 5) -> list:
+    """HA history rows (compact: s, lu or lc) into one value per step: the last value seen by the
+    end of each step ("last", for temperatures) or the highest in it ("max", for power, so a
+    short heat still shows). None before the first reading and for unavailable."""
+    pts = []
+    for r in rows:
+        when = r.get("lu") or r.get("lc") or r.get("last_updated")
+        try:
+            t = float(when) if isinstance(when, (int, float)) else datetime.fromisoformat(str(when)).timestamp()
+        except (TypeError, ValueError):
+            continue
+        try:
+            v = abs(float(r.get("s", r.get("state"))))
+        except (TypeError, ValueError):
+            v = None
+        pts.append((t, v))
+    pts.sort()
+    step = step_min * 60
+    t0, n = start.timestamp(), int((end - start).total_seconds() // step)
+    out, i, cur = [], 0, None
+    for k in range(n):
+        lo, hi = t0 + k * step, t0 + (k + 1) * step
+        best = cur if how == "max" else None
+        while i < len(pts) and pts[i][0] < hi:
+            cur = pts[i][1]
+            if how == "max" and cur is not None:
+                best = cur if best is None else max(best, cur)
+            i += 1
+        if how == "max":
+            out.append(round(best, 0) if best is not None else None)
+        else:
+            out.append(round(cur, 2) if cur is not None else None)
+    return out
+
+
 class Api:
     def __init__(self, app_state):
         self.s = app_state
@@ -109,6 +144,28 @@ class Api:
                     "state": ha.state("sun.sun")},
             "battery": cfg["battery"] if cfg["battery"].get("enabled") else None,
         })
+
+    # ------------------------------------------------------- hot water trend
+    async def hot_trend(self, request: web.Request) -> web.Response:
+        """The last 24 h of a metered hot water: top-of-tank temperature every 5 minutes and
+        when the element was really heating, for the sparkline on its Now tile."""
+        lid = request.query.get("load", "hot_water")
+        cfg = next((c for c in self.s.settings.data["loads"] if c["id"] == lid), None)
+        if not cfg:
+            raise web.HTTPNotFound(text="no such load")
+
+        async def fetch():
+            tz = self.s.engine.tz
+            end = datetime.now(tz)
+            start = end - timedelta(hours=24)
+            ids = [e for e in (cfg.get("temp_sensor"), cfg.get("power_sensor")) if e]
+            raw = await self.s.ha.history(ids, start, end) if ids else {}
+            return {"start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
+                    "step_min": 5,
+                    "temp": _resample(raw.get(cfg.get("temp_sensor") or "", []), start, end, "last"),
+                    "heating": [v is not None and v >= 1000 for v in
+                                _resample(raw.get(cfg.get("power_sensor") or "", []), start, end, "max")]}
+        return web.json_response(await self._cached(f"ht:{lid}", 120, fetch))
 
     # --------------------------------------------------------------- history
     async def history(self, request: web.Request) -> web.Response:
@@ -479,6 +536,7 @@ def build_app(app_state) -> web.Application:
     r = app.router
     r.add_get("/api/live", api.live)
     r.add_get("/api/history", api.history)
+    r.add_get("/api/hotwater/trend", api.hot_trend)
     r.add_get("/api/power", api.power)
     r.add_get("/api/plan", api.plan)
     r.add_get("/api/timeline", api.timeline)

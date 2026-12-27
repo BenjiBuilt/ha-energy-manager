@@ -393,6 +393,14 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); font-size: 12
 .tile-text { min-width: 0; }
 .tile-reason { font-size: 13.5px; line-height: 1.4; }
 .tile-meta { font-size: 12px; color: var(--ink-2); margin-top: 6px; }
+.tile-dialcol { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; width: 92px; }
+.tile-dialcol .tile-ring { width: 84px; height: 84px; }
+.hot-spark { display: flex; flex-direction: column; align-items: stretch; width: 92px; }
+.spark-svg { width: 92px; height: 20px; display: block; }
+.spark-line { fill: none; stroke: var(--home); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark-heat { fill: color-mix(in srgb, var(--solar-1) 30%, transparent); }
+.spark-dot { fill: var(--home); }
+.hot-spark-label { font-size: 10px; line-height: 12px; color: var(--ink-3); text-align: center; margin-top: 1px; white-space: nowrap; }
 .key-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px 0 6px; vertical-align: 0; }
 .key-dot:first-child { margin-left: 0; }
 .seg-wide { display: flex; width: 100%; }

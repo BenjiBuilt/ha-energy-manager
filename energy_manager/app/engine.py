@@ -1615,11 +1615,46 @@ class Engine:
             "last_cutout": st.last_cutout, "cutout_c": st.cutout_temp, "used_since": st.demand_since,
             "heat_h_today": round(st.heat_s_today / 3600, 2),
             "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),
+            **self._hot_money(cfg),
             "refill_kwh": kwh, "refill_basis": basis,
             "alerts": list(st.active_alerts.values()),
             "today": (self.today.load_extra.get(cfg["id"], {}) if self.today else {}),
             **hw.loss_summary(self, cfg),
         }}
+
+    def _hot_money(self, cfg: dict) -> dict[str, Any]:
+        """Today's heating in money: what it cost (grid energy plus the feed-in given up for the
+        solar it used) against heating the same energy from the grid (solar kWh at the midday
+        import price), and the same for the month so far (completed days plus today)."""
+        lid = cfg["id"]
+
+        def one(d: dict) -> tuple[float, float, float, float]:
+            kwh = d.get("load_kwh", {}).get(lid, 0.0)
+            grid_kwh = d.get("load_grid_kwh", {}).get(lid, 0.0)
+            grid_c = d.get("load_grid_cost_c", {}).get(lid, 0.0)
+            cost = grid_c + d.get("load_lost_export_c", {}).get(lid, 0.0)
+            try:
+                noon = datetime.fromisoformat(str(d.get("day"))).replace(hour=12, tzinfo=self.tz)
+                peak = self.tariff.import_c(noon)
+            except (TypeError, ValueError):
+                peak = 0.0
+            full = grid_c + max(kwh - grid_kwh, 0.0) * peak
+            return kwh, grid_kwh, cost, full
+        today = asdict(self.today) if self.today else {}
+        kwh, _, cost, full = one(today) if today else (0.0, 0.0, 0.0, 0.0)
+        month = str(today.get("day") or self.now().date().isoformat())[:7]
+        m = [0.0, 0.0, 0.0, 0.0]
+        days = 0
+        for d in [x for x in self.days if str(x.get("day", "")).startswith(month)] + ([today] if today else []):
+            vals = one(d)
+            if vals[0] <= 0:
+                continue
+            days += 1
+            m = [a + b for a, b in zip(m, vals)]
+        return {"cost_c_today": round(cost, 1), "saved_c_today": round(max(full - cost, 0.0), 1),
+                "month": {"days": days, "kwh": round(m[0], 1),
+                          "solar_pct": round(100 * (1 - m[1] / m[0])) if m[0] else None,
+                          "saved_c": round(max(m[3] - m[2], 0.0))}}
 
     def status(self) -> dict[str, Any]:
         loads = []

@@ -51,6 +51,19 @@ def hws_on(t: datetime) -> bool:
     return 9.5 <= h < 12.5
 
 
+def tank_temp(t: datetime) -> float:
+    """Top of the tank: drifts down overnight, dips for showers, recovers while heating."""
+    h = t.hour + t.minute / 60
+    temp = 64.5 - 0.27 * ((h - 15) % 24 if h >= 15 or h < 9.5 else 0)
+    if 6.5 <= h < 9.5:
+        temp -= 3.5 * min((h - 6.5) / 0.5, 1)
+    if 9.5 <= h < 15:
+        temp = 57.5 + 7 * min((h - 9.5) / 4, 1)
+    if 19 <= h < 19.6:
+        temp -= 1.5
+    return round(temp, 2)
+
+
 def pool_on(t: datetime) -> bool:
     h = t.hour + t.minute / 60
     return 8 <= h < 16
@@ -96,6 +109,10 @@ class Sim:
             st("sensor.bedroom_ac_power", s["ac_bed"], friendly_name="Bedroom AC", **W),
             st("sensor.shed_usage_power", 59.0, friendly_name="Shed usage power", **W),
             st("switch.shellypro1_hotwatersystem", "on" if s["hws"] else "off", friendly_name="Hot water"),
+            st("sensor.laundry_shelly_em_g4_hot_water_system_controller_energy_meter_0_hotwater_element_power",
+               3580.0 if s["hws"] else 0.0, friendly_name="Hot water element power", **W),
+            st("sensor.laundry_shelly_em_g4_hot_water_system_controller_temperature", tank_temp(t),
+               unit_of_measurement="°C", device_class="temperature", friendly_name="Tank top"),
             st("switch.pool_pump_controller", "on" if s["pool"] else "off", friendly_name="Pool pump"),
             st("sensor.pool_pump_controller_power", 80 if s["pool"] else 0, friendly_name="Pool power", **W),
             st("sun.sun", "above_horizon" if elevation > 0 else "below_horizon", elevation=round(elevation, 1)),
@@ -190,9 +207,14 @@ def history(msg: dict) -> dict:
         rows, prev, t = [], None, start
         while t < end:
             s = sim.snapshot(t)
+            if eid.endswith("_temperature"):
+                rows.append({"s": str(tank_temp(t)), "lu": t.timestamp()})
+                t += timedelta(minutes=5)
+                continue
             on = s["hws"] if "hotwater" in eid else s["pool"]
             if on != prev:
-                rows.append({"s": "on" if on else "off", "lu": t.timestamp()})
+                val = ("3580.0" if on else "0.0") if eid.endswith("_power") else ("on" if on else "off")
+                rows.append({"s": val, "lu": t.timestamp()})
                 prev = on
             t += timedelta(minutes=5)
         out[eid] = rows

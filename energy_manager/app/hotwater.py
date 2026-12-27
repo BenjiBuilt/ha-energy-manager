@@ -112,8 +112,12 @@ def watch(engine: "Engine", now: datetime, cfg: dict, st: "LoadState", dt_s: flo
     ex = extra(engine, cfg["id"])
     if measured is not None:
         st.meter_seen = now.isoformat()
-        if st.actual_on and measured >= 1500:
+        drawing = bool(st.actual_on and measured >= 1500)
+        if drawing:
             st.heat_s_today += dt_s
+        if drawing and not ex.get("drawing"):
+            ex["starts"] = ex.get("starts", 0) + 1   # element starts today (each one costs the car its solar)
+        ex["drawing"] = drawing
     if temp is not None:
         st.temp_seen = now.isoformat()
         ex["max_c"] = max(ex.get("max_c", temp), temp)

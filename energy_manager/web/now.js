@@ -241,13 +241,13 @@ function loadTile(l) {
       <span class="chip ${statusTone}">${statusText}</span>
     </div>
     <div class="tile-body">
-      ${ringSvg}
+      ${hotMode ? `<div class="tile-dialcol">${ringSvg}<div class="hot-spark" data-spark="${esc(l.id)}">${sparkSvg(hotTrend[l.id])}</div></div>` : ringSvg}
       <div class="tile-text">
         <div class="tile-reason">${esc(l.reason)}</div>
         ${hotMode ? `<div class="tile-meta">${l.hot.met ? `<span class="agree">Hot</span> · cut out ${EM.time(l.hot.last_cutout)}${l.hot.reheat_below_c ? ` · reheats below ${l.hot.reheat_below_c}°C` : ""}${l.hot.topup_after && l.hot.last_cutout && new Date() < topupAt(l.hot.topup_after) ? ` or at the ${esc(l.hot.topup_after)} top-up` : ""}` : l.hot.topup_due ? `Afternoon top-up: on the next spare solar${l.latest_start ? `, grid from ${EM.time(l.latest_start)} if none` : ""}` : `${l.hot.used_since ? `Top below ${l.hot.reheat_below_c ?? "its reheat point"}°C: reheating. ` : "Not hot yet today. "}Hot by ${esc(l.deadline || "")}${l.latest_start ? `, grid backup from ${EM.time(l.latest_start)} if solar falls short` : ""}`}</div>`
           : need ? `<div class="tile-meta">${runtime >= need ? `Daily ${need} h done` : l.latest_start ? `Grid backup from ${EM.time(l.latest_start)} if needed` : `${need} h by ${esc(l.deadline || "")}`}</div>` : ""}
-        ${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
-        ${l.hot ? hotMeta(l.hot) : ""}
+        ${hotMode ? hotStats(l) : `${l.measured && l.kwh_today ? `<div class="tile-meta">${l.kwh_today.toFixed(1)} kWh today · ${Math.round(100 * (1 - (l.grid_kwh_today || 0) / l.kwh_today))}% solar</div>` : ""}
+        ${l.hot ? hotMeta(l.hot) : ""}`}
       </div>
     </div>
     ${modeSeg(l.id, l.mode, boosting, MODE_LABELS)}
@@ -282,6 +282,72 @@ function hotMeta(h) {
   if (h.used_kwh_today !== undefined) parts.push(`${h.used_kwh_today.toFixed(1)} kWh of hot water used`);
   const alerts = (h.alerts || []).map((a) => `<div class="tile-meta disagree">⚠ ${esc(a)}</div>`).join("");
   return (parts.length ? `<div class="tile-meta">${parts.join(" · ")}</div>` : "") + alerts;
+}
+
+// Hot water stats under the reason: today in energy and money, the last 24 h of the top of the
+// tank (with the heating shaded), and the month so far.
+const hotTrend = {};
+function hotStats(l) {
+  const h = l.hot, kwh = l.kwh_today || 0;
+  const solarPct = kwh ? Math.round(100 * (1 - (l.grid_kwh_today || 0) / kwh)) : null;
+  const starts = h.today?.starts;
+  const today = [`${kwh.toFixed(1)} kWh`];
+  if (solarPct !== null) today.push(`${solarPct}% solar`);
+  if (h.saved_c_today > 0.5) today.push(`<span class="agree">${fmtC(h.saved_c_today)} saved</span>`);
+  if (starts !== undefined) today.push(`${starts} start${starts === 1 ? "" : "s"}`);
+  const mo = h.month || {};
+  const month = [];
+  if (mo.days) {
+    month.push(`${new Date().toLocaleString(undefined, { month: "short" })}: ${mo.solar_pct ?? "–"}% solar`);
+    if (mo.saved_c > 0) month.push(`${fmtC(mo.saved_c)} saved`);
+  }
+  if (h.used_kwh_today !== undefined) month.push(`${h.used_kwh_today.toFixed(1)} kWh used`);
+  const alerts = (h.alerts || []).map((a) => `<div class="tile-meta disagree">⚠ ${esc(a)}</div>`).join("");
+  return `<div class="tile-meta">${today.join(" · ")}</div>
+    ${month.length ? `<div class="tile-meta">${month.join(" · ")}</div>` : ""}${alerts}`;
+}
+
+function sparkSvg(tr) {
+  const temps = tr?.temp || [];
+  const vals = temps.filter((v) => v !== null && v !== undefined);
+  if (vals.length < 2) return `<span class="hot-spark-label">24 h…</span>`;
+  const W = 92, H = 20, n = temps.length;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 4) { const mid = (hi + lo) / 2; lo = mid - 2; hi = mid + 2; }
+  const x = (i) => (i / (n - 1)) * W, y = (v) => H - 2 - ((v - lo) / (hi - lo)) * (H - 4);
+  let bands = "", start = null;
+  (tr.heating || []).forEach((on, i, a) => {
+    if (on && start === null) start = i;
+    if ((!on || i === a.length - 1) && start !== null) {
+      const end = on ? i + 1 : i;
+      bands += `<rect x="${x(start).toFixed(1)}" y="0" width="${Math.max(x(end) - x(start), 1.5).toFixed(1)}" height="${H}" class="spark-heat"/>`;
+      start = null;
+    }
+  });
+  let path = "", pen = false;
+  temps.forEach((v, i) => {
+    if (v === null || v === undefined) { pen = false; return; }
+    path += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    pen = true;
+  });
+  const last = [...temps].reverse().find((v) => v !== null && v !== undefined);
+  const lastI = temps.lastIndexOf(last);
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="spark-svg" aria-label="Top of the tank, last 24 hours">
+      ${bands}<path d="${path}" class="spark-line" vector-effect="non-scaling-stroke"/>
+      <circle cx="${x(lastI).toFixed(1)}" cy="${y(last).toFixed(1)}" r="2" class="spark-dot"/></svg>
+    <span class="hot-spark-label">24 h · ${Math.round(Math.min(...vals))}–${Math.round(Math.max(...vals))}°C</span>`;
+}
+
+async function refreshHotTrends(loads) {
+  for (const l of loads.filter((x) => x.hot && x.hot.mode === "hot")) {
+    const url = `api/hotwater/trend?load=${encodeURIComponent(l.id)}`;
+    const before = cache[url]?.t;
+    const tr = await cached(url, 120000).catch(() => null);
+    if (!tr) continue;
+    hotTrend[l.id] = tr;
+    const el = document.querySelector(`[data-spark="${CSS.escape(l.id)}"]`);
+    if (el && (cache[url].t !== before || el.querySelector(".spark-svg") === null)) el.innerHTML = sparkSvg(tr);
+  }
 }
 
 function carTile(car, ts) {
@@ -459,6 +525,7 @@ EM.pages.now = {
     $("#now-gauge").innerHTML = gauge(live);
     EM.state.lastCar = live.engine.car;
     $("#now-tiles").innerHTML = live.engine.loads.map((l) => loadTile(l)).join("") + carTile(live.engine.car, live.engine.tesla);
+    refreshHotTrends(live.engine.loads);
 
     // slower data
     const today = EM.today();
