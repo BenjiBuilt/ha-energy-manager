@@ -6,7 +6,7 @@ More on the hot water tile (Now page), in the same space.
 
 - **24 h sparkline** under the tank dial: the top-of-tank temperature over the last day, with the times the element was really heating shaded, and the day's low–high.
 - **Today:** kWh in, % solar, money saved (the same energy from the grid at the time, less the feed-in the solar would have earned) and element starts.
-- **This month:** % solar, money saved and hot water used today (the loss figure is still in the decision log and plan).
+- **This month:** % solar and money saved, plus the hot water used today. The overnight heat-loss line is off the tile for now (still worked out, and on the sparkline's tooltip).
 - Element starts are now counted each day (`starts` in the day's hot water record).
 
 ## 0.17.0

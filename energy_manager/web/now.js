@@ -332,7 +332,8 @@ function sparkSvg(tr) {
   });
   const last = [...temps].reverse().find((v) => v !== null && v !== undefined);
   const lastI = temps.lastIndexOf(last);
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="spark-svg" aria-label="Top of the tank, last 24 hours">
+  const loss = tr.loss_c_h ? ` · loses ${tr.loss_c_h} °C/h overnight${tr.loss_w ? ` (~${tr.loss_w} W)` : ""}` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="spark-svg" aria-label="Top of the tank, last 24 hours"><title>Top of the tank, last 24 h (shaded: heating)${loss}</title>
       ${bands}<path d="${path}" class="spark-line" vector-effect="non-scaling-stroke"/>
       <circle cx="${x(lastI).toFixed(1)}" cy="${y(last).toFixed(1)}" r="2" class="spark-dot"/></svg>
     <span class="hot-spark-label">24 h · ${Math.round(Math.min(...vals))}–${Math.round(Math.max(...vals))}°C</span>`;
@@ -344,7 +345,7 @@ async function refreshHotTrends(loads) {
     const before = cache[url]?.t;
     const tr = await cached(url, 120000).catch(() => null);
     if (!tr) continue;
-    hotTrend[l.id] = tr;
+    hotTrend[l.id] = { ...tr, loss_c_h: l.hot.loss_c_h, loss_w: l.hot.loss_w };
     const el = document.querySelector(`[data-spark="${CSS.escape(l.id)}"]`);
     if (el && (cache[url].t !== before || el.querySelector(".spark-svg") === null)) el.innerHTML = sparkSvg(tr);
   }
