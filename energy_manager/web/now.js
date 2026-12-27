@@ -347,7 +347,7 @@ async function refreshHotTrends(loads) {
     if (!tr) continue;
     hotTrend[l.id] = { ...tr, loss_c_h: l.hot.loss_c_h, loss_w: l.hot.loss_w };
     const el = document.querySelector(`[data-spark="${CSS.escape(l.id)}"]`);
-    if (el && (cache[url].t !== before || el.querySelector(".spark-svg") === null)) el.innerHTML = sparkSvg(tr);
+    if (el && (cache[url].t !== before || el.querySelector(".spark-svg") === null)) el.innerHTML = sparkSvg(hotTrend[l.id]);
   }
 }
 
