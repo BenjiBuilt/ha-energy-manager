@@ -187,6 +187,7 @@ class Planner:
                 if offset == 0 and st:
                     entry.update({"met": hw.hot_met(self.engine, now, st, cfg), "last_cutout": st.last_cutout,
                                   "topup": bool(st.last_cutout and st.dt("last_cutout").date() == now.date()),
+                                  "topup_pending": hw.topup_pending(self.engine, now, st, cfg),
                                   "used_since": st.demand_since,
                                   "heat_h": round(st.heat_s_today / 3600, 2),
                                   "kwh_today": round((self.engine.today.load_kwh if self.engine.today else {})

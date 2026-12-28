@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0
+
+Hot water tuned on the first days of data from the probe in the tank (28 Dec: 14 starts in 4 h under patchy cloud).
+
+- **Rides through clouds:** while running on solar it now stops only if the import averages over 500 W across 5 minutes (was 300 W for 30 s), and runs at least 10 minutes once started (was 5). New per-load setting "…on average over (s)"; 0 keeps the old instant check. On the 28th's numbers that is about 3–4 starts instead of 14.
+- **No pointless afternoon top-up:** a thermostat cut-out within 2 hours before the 12:00 top-up counts as the top-up, so the relay isn't switched on just to see the thermostat open (27 Dec: cut out 11:45, on again at 12:00 for 50 s). Now page, Plan and the decision log all follow this.
+- **Idle element switches off straight away:** once its thermostat has opened, the minimum on time no longer keeps the relay on.
+- The 55 °C reheat point stays: normal use barely moves the top of the tank, so it only reheats after a big draw.
+
 ## 0.18.0
 
 More on the hot water tile (Now page), in the same space.

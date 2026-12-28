@@ -90,9 +90,10 @@ DEFAULTS: dict[str, Any] = {
             "start_spare_w": 4200,
             "start_hold_s": 30,
             "start_until": "17:30",
-            "stop_import_w": 300,
+            "stop_import_w": 500,
+            "stop_avg_s": 300,         # judge the import on a 5-min average: ride through clouds
             "stop_hold_s": 30,
-            "min_on_s": 300,
+            "min_on_s": 600,
             "min_off_s": 300,
             "daily_min_h": 3.0,
             "deadline": "15:00",
@@ -311,6 +312,18 @@ class Settings:
             if not self.data["site"].get("notify_service"):
                 self.data["site"]["notify_service"] = "notify.mobile_app_bens_s25u"
             done.append("0.12-hot-tank")
+            self._dirty = True
+        if "0.19-hot-ride-clouds" not in done:
+            # 14 starts in 4 h on a cloudy 28 Dec: judge the import on a 5-min average, allow
+            # 500 W, and once on run at least 10 min
+            hw = self.load_cfg("hot_water")
+            if hw is not None and hw.get("power_sensor"):
+                if hw.get("stop_import_w") in (None, 300):
+                    hw["stop_import_w"] = 500
+                hw.setdefault("stop_avg_s", 300)
+                if hw.get("min_on_s") in (None, 300):
+                    hw["min_on_s"] = 600
+            done.append("0.19-hot-ride-clouds")
             self._dirty = True
 
     def save(self) -> None:

@@ -545,7 +545,7 @@ class Engine:
                  f"thermostat cut out {_fmt(st.dt('last_cutout'))}"]
         parts.append(f"off until the top drops below {below:g} °C" if below is not None and temp is not None
                      else "off until hot water is used")
-        if after and now < after:
+        if after and now < after and hw.topup_pending(self, now, st, cfg):
             parts.append(f"or the afternoon top-up from {cfg.get('topup_after')}")
         return ". ".join(parts[:1]) + ": " + " ".join(parts[1:])
 
@@ -807,7 +807,7 @@ class Engine:
             if st.virtual_on:
                 on_for = self._since(now, st.virtual_changed) or 1e9
                 if behind_car and power > 500 and remaining_avg - behind_car < power - 200 \
-                        and on_for >= cfg.get("min_on_s", 0) and not self.stale:
+                        and (on_for >= cfg.get("min_on_s", 0) or st.heating is False) and not self.stale:
                     # not enough for both: make way so the car can charge
                     car_cfg = self.settings.data["car"]
                     self._set(now, cfg, st, False,
@@ -872,12 +872,28 @@ class Engine:
                 for c in cfgs) - base
             # While the car goes first, its charging counts against the loads behind it
             car_draw = self.car.charging_w if car_first else 0.0
+            # Recent import, for loads that judge it on an average (stop_avg_s) so a passing
+            # cloud doesn't switch them off and on again
+            samples = self.__dict__.setdefault("_import_samples", [])
+            samples.append((now, virtual_import))
+            while samples and (now - samples[0][0]).total_seconds() > 900:
+                samples.pop(0)
             shed_done = False
             for cfg in reversed(cfgs):
                 st = self.loads[cfg["id"]]
                 load_limit = float(cfg.get("stop_import_w") or limit)
                 behind_car = car_first and float(cfg.get("priority", 9)) < car_priority
-                over = virtual_import + (car_draw if behind_car else 0.0) > load_limit and not shed_done
+                judged, avg_txt = virtual_import, ""
+                avg_s = float(cfg.get("stop_avg_s") or 0)
+                if avg_s > 0:
+                    since = now - timedelta(seconds=avg_s)
+                    if st.virtual_changed:
+                        since = max(since, datetime.fromisoformat(st.virtual_changed))
+                    vals = [v for t, v in samples if t >= since]
+                    if vals:
+                        judged = sum(vals) / len(vals)
+                        avg_txt = f" on average over {max((now - since).total_seconds(), 0) / 60:.0f} min"
+                over = judged + (car_draw if behind_car else 0.0) > load_limit and not shed_done
                 if cfg["id"] in forced or not st.virtual_on:
                     st.stop_since = None
                     continue
@@ -892,16 +908,21 @@ class Engine:
                     st.stop_since = now.isoformat()
                 held = self._since(now, st.stop_since) or 0
                 on_for = self._since(now, st.virtual_changed) or 1e9
-                if held >= cfg.get("stop_hold_s", 30) and on_for >= cfg.get("min_on_s", 0):
+                # The minimum on time protects a running element; once its thermostat has opened
+                # it draws nothing, so there's nothing to protect
+                if held >= cfg.get("stop_hold_s", 30) and (on_for >= cfg.get("min_on_s", 0)
+                                                            or st.heating is False):
                     car_txt = (f" with {self.settings.data['car'].get('name', 'the car')} charging first"
                                if behind_car and car_draw else "")
                     self._set(now, cfg, st, False,
-                              f"Importing {virtual_import + (car_draw if behind_car else 0):.0f} W "
-                              f"for {int(held)} s{car_txt} (limit {load_limit:.0f} W)", "waiting")
+                              f"Importing {judged + (car_draw if behind_car else 0):.0f} W"
+                              f"{avg_txt or f' for {int(held)} s'}{car_txt} (limit {load_limit:.0f} W)",
+                              "waiting")
                     st.stop_since = None
                     shed_done = True  # one load per cycle; re-check next cycle
+                    samples.clear()   # what's left is judged afresh
                 elif st.status == "running":
-                    st.reason = (f"Importing {virtual_import:.0f} W, will stop after "
+                    st.reason = (f"Importing {judged:.0f} W{avg_txt}, will stop after "
                                  f"{cfg.get('stop_hold_s')} s if it continues")
         return {"remaining": remaining, "remaining_avg": remaining_avg}
 
@@ -1610,8 +1631,8 @@ class Engine:
             "reheat_below_c": hw.reheat_below(cfg),
             "topup_after": cfg.get("topup_after"),
             "topup_due": bool(hw.topup_time(self, now, cfg) and now >= hw.topup_time(self, now, cfg)
-                              and st.last_cutout and st.dt("last_cutout") < hw.topup_time(self, now, cfg)
-                              and not st.demand_since),
+                              and hw.topup_pending(self, now, st, cfg) and not st.demand_since),
+            "topup_pending": hw.topup_pending(self, now, st, cfg),
             "last_cutout": st.last_cutout, "cutout_c": st.cutout_temp, "used_since": st.demand_since,
             "heat_h_today": round(st.heat_s_today / 3600, 2),
             "kwh_today": round((self.today.load_kwh if self.today else {}).get(cfg["id"], 0.0), 2),

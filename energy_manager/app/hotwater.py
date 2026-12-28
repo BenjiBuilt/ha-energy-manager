@@ -48,7 +48,23 @@ def hot_met(engine: "Engine", now: datetime, st: "LoadState", cfg: dict | None =
     if not cut or cut.date() != now.date() or st.demand_since:
         return False
     after = topup_time(engine, now, cfg)
-    return not (after and now >= after and cut < after)
+    return not (after and now >= after and not topup_covered(cut, after))
+
+
+TOPUP_GRACE = timedelta(hours=2)
+
+
+def topup_covered(cut: datetime | None, after: datetime | None) -> bool:
+    """A cut-out this close before the afternoon top-up counts as it: the tank is already full
+    for the evening, so the element isn't switched on again just to see the thermostat open."""
+    return bool(cut and after and cut >= after - TOPUP_GRACE)
+
+
+def topup_pending(engine: "Engine", now: datetime, st: "LoadState", cfg: dict | None) -> bool:
+    """Hot today, but an afternoon top-up is still to come (or due now)."""
+    cut = st.dt("last_cutout")
+    after = topup_time(engine, now, cfg)
+    return bool(after and cut and cut.date() == now.date() and not topup_covered(cut, after))
 
 
 def topup_time(engine: "Engine", now: datetime, cfg: dict | None) -> datetime | None:

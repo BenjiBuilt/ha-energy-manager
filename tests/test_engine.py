@@ -25,6 +25,7 @@ async def test_not_enough_spare_waits_and_pool_gets_it(house):
 
 
 async def test_sheds_when_import_over_limit(house):
+    house.settings.data["loads"][0].update({"stop_avg_s": 0, "stop_import_w": 300})  # judge the import now
     house.solar_w = 5000
     await house.run(600)
     assert house.load("hot_water").virtual_on
@@ -38,6 +39,7 @@ async def test_sheds_when_import_over_limit(house):
 
 
 async def test_min_on_time_respected_before_shedding(house):
+    house.settings.data["loads"][0].update({"stop_avg_s": 0, "min_on_s": 300})
     house.solar_w = 5000
     await house.run(160)
     assert house.load("hot_water").virtual_on

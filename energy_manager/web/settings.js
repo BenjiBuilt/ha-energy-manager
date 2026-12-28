@@ -37,6 +37,7 @@ const LOAD = [
   ["start_until", "No solar starts after", "time"],
   ["min_sun_elevation", "Sun at least (°)", "num", "Leave blank to ignore"],
   ["stop_import_w", "Stop when importing more than (W)", "num"],
+  ["stop_avg_s", "…on average over (s)", "num", "0 = the import right now. A few minutes rides through passing clouds instead of switching off and on"],
   ["stop_hold_s", "…held for (s)", "num"],
   ["min_on_s", "Minimum on time (s)", "num"],
   ["min_off_s", "Minimum off time (s)", "num"],
